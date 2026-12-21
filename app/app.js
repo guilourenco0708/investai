@@ -236,7 +236,8 @@
       ${rangeBar(p.stop, p.entry, p.price, p.target)}
       ${alerts.map((a) => `<div class="alert-line ${a.urgency}"><span>${a.urgency === "high" ? "🔴" : "🟠"}</span><span>${esc(a.msg)}</span></div>`).join("")}
       ${p.sell_when ? `<div class="advice"><b>Quando vender:</b> ${esc(p.sell_when)}</div>` : ""}
-      ${mine ? `<div class="pos-actions"><button class="btn sm" data-analyze="${esc(p.key)}">Analisar</button><button class="btn sm danger" data-remove="${esc(p.id)}" data-sym="${esc(p.sym)}">Já vendi / remover</button></div>` : ""}
+      ${mine && p.source === "telegram" ? `<div class="pos-actions"><span class="muted small">Registada no Telegram · para remover manda <b>/vendi ${esc(p.sym)}</b></span></div>`
+        : mine ? `<div class="pos-actions"><button class="btn sm" data-analyze="${esc(p.key)}">Analisar</button><button class="btn sm danger" data-remove="${esc(p.id)}" data-sym="${esc(p.sym)}">Já vendi / remover</button></div>` : ""}
     </div>`;
   }
 
@@ -408,7 +409,9 @@
       Preços a cada ${Math.round(s.poll_seconds / 60)} min · análise completa a cada ${s.analysis_minutes} min.<br>
       Máximo ${s.max_positions} posições, ${Math.round(s.max_position_pct * 100)}% cada.<br>
       Alertas Telegram: ${s.telegram ? "ligados" : STATIC ? "desligados (segredos TELEGRAM_TOKEN e TELEGRAM_CHAT_ID no GitHub)" : "desligados (TELEGRAM_TOKEN no .env)"}.` : "") +
-      (STATIC ? `<p>Este site é atualizado sozinho pelo GitHub a cada ${(s && s.analysis_minutes) || 30} min. As tuas posições ficam guardadas <b>só neste browser</b>: usa Exportar/Importar para as passar para outro aparelho.</p>` : "");
+      (STATIC ? `<p>Este site é atualizado sozinho pelo GitHub a cada ${(s && s.analysis_minutes) || 10} min. As posições que adicionas aqui ficam <b>só neste browser</b> (usa Exportar/Importar para outro aparelho). As que registas no Telegram aparecem em qualquer aparelho onde puseres a chave abaixo.</p>` : "");
+    $("hkeyRow").hidden = !STATIC;
+    $("hkeyInput").value = localStorage.getItem("ia_hkey") || "";
     $("tokenRow").hidden = STATIC || DEMO;
     $("dangerZone").hidden = STATIC;
     $("backupRow").hidden = !STATIC;
@@ -430,7 +433,7 @@
 
   function runOnGitHub() {
     const repo = state && state.site && state.site.repo;
-    if (!repo) { toast("A análise corre sozinha a cada 30 min."); return; }
+    if (!repo) { toast("A análise corre sozinha a cada 10 min."); return; }
     toast("No GitHub, carrega em “Run workflow”. O site atualiza em ~3 min.");
     window.open(`https://github.com/${repo}/actions/workflows/site.yml`, "_blank", "noopener");
   }
@@ -471,6 +474,11 @@
     $("settingsBtn").addEventListener("click", () => openSettings());
     $("analyzeBtn").addEventListener("click", () => (STATIC ? runOnGitHub() : command("analyze")));
     $("exportBtn").addEventListener("click", () => Site.exportHoldings());
+    $("hkeyInput").addEventListener("change", (e) => {
+      const v = e.target.value.trim();
+      if (v) localStorage.setItem("ia_hkey", v); else localStorage.removeItem("ia_hkey");
+      load().then(() => toast(state && state.tg_error ? state.tg_error : v ? "Chave guardada neste browser." : "Chave apagada."));
+    });
     $("importFile").addEventListener("change", async (e) => {
       const f = e.target.files[0]; e.target.value = "";
       if (!f) return;
@@ -650,6 +658,23 @@
       return r.json();
     }
     const short = (v) => price(v);
+    const b64 = (x) => Uint8Array.from(atob(x), (c) => c.charCodeAt(0));
+    // Mesmo formato que bot/vault.py: PBKDF2-SHA256 → AES-256-GCM.
+    async function decrypt(blob, pass) {
+      const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pass), "PBKDF2", false, ["deriveKey"]);
+      const key = await crypto.subtle.deriveKey({ name: "PBKDF2", salt: b64(blob.salt), iterations: blob.iter || 200000, hash: "SHA-256" },
+        base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+      const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64(blob.iv) }, key, b64(blob.ct));
+      return JSON.parse(new TextDecoder().decode(pt));
+    }
+    async function telegramHoldings() {
+      const pass = localStorage.getItem("ia_hkey");
+      if (!pass) return { items: [] };
+      let blob;
+      try { blob = await get("data/holdings.enc"); } catch (_) { return { items: [] }; }
+      try { return { items: (await decrypt(blob, pass)).map((h) => ({ ...h, source: "telegram" })) }; }
+      catch (_) { return { items: [], error: "A chave das posições do Telegram não está certa." }; }
+    }
 
     function exitSignals(h, r, S) {
       const out = [], px = r.price, atr = r.atr || px * 0.04, high = Math.max(h.highest || px, px);
@@ -666,9 +691,9 @@
       return out;
     }
 
-    function holdings(s) {
+    function holdings(s, tg = []) {
       const by = Object.fromEntries(s.signals.map((r) => [r.key, r]));
-      const S = { atr_trail_mult: 3, exit_score: 35, reward_risk: 2, ...s.settings }, hs = read();
+      const S = { atr_trail_mult: 3, exit_score: 35, reward_risk: 2, ...s.settings }, local = read(), hs = local.concat(tg);
       const rows = hs.map((h) => {
         const r = by[h.key], sym = symOf(h.key), kind = kindOf(h.key);
         if (!r) return { ...h, sym, kind, name: sym, price: h.entry, value: h.qty * h.entry, pnl: 0, pnl_pct: 0, has_data: false, alerts: [],
@@ -685,7 +710,7 @@
           action, final: r.final, confidence: r.confidence, thesis: r.thesis, alerts,
           sell_when: `Vende tudo se fechar abaixo de ${short(h.stop)}. Ao chegar a ${short(h.target)} vende metade e sobe o stop para o preço de entrada. Vende também se a tendência partir (abaixo da média de 50 dias com MACD negativo).` };
       });
-      write(hs);
+      write(local);
       return rows;
     }
 
@@ -693,7 +718,13 @@
       const method = (opts.method || "GET").toUpperCase();
       if (path === "/api/state") {
         const s = await get("data/state.json");
-        const mine = holdings(s), keys = new Set(mine.map((h) => h.key));
+        const tg = await telegramHoldings();
+        s.tg_error = tg.error || "";
+        const prev = state;
+        state = s;   // os textos dos alertas usam o câmbio deste estado (fx())
+        let mine;
+        try { mine = holdings(s, tg.items); } finally { state = prev; }
+        const keys = new Set(mine.map((h) => h.key));
         s.holdings = mine;
         s.alerts = mine.flatMap((h) => h.alerts).concat(s.alerts);
         s.signals.forEach((r) => { if (keys.has(r.key)) { r.held = true; if (r.action === "buy") r.action = "add"; } });
@@ -703,7 +734,7 @@
       if (path.startsWith("/api/asset/")) {
         const key = decodeURIComponent(path.slice(11));
         const d = await get(`data/asset/${file(key)}.json`);
-        const h = read().find((x) => x.key === key);
+        const h = read().concat((await telegramHoldings()).items).find((x) => x.key === key);
         if (h) d.position = { source: "tua", qty: h.qty, entry: h.entry, stop: h.stop, target: h.target };
         return d;
       }

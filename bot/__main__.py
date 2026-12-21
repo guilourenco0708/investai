@@ -13,7 +13,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(prog="python -m bot")
     ap.add_argument("--once", action="store_true", help="uma ronda e exporta JSON para o site estático")
     ap.add_argument("--out", default="_site/data", help="pasta de saída do modo --once")
-    ap.add_argument("--interval", type=int, default=30, help="minutos entre rondas (só informativo no site)")
+    ap.add_argument("--interval", type=int, default=10, help="minutos entre rondas (só informativo no site)")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     cfg = Config.from_env()

@@ -348,3 +348,89 @@ def test_site_export_writes_static_json(tmp_path):
     assert (out / "asset" / "BTC-USD.json").exists() and asset_file("EURONEXT:EDP") == "EURONEXT_EDP"
     d = json.loads((out / "asset" / "XOM.json").read_text())
     assert d["position"] is None
+
+
+# ------------------------------------------------------------- Telegram e cifra
+def test_vault_roundtrip_and_wrong_key(tmp_path):
+    from bot import vault
+    p = str(tmp_path / "h.enc")
+    vault.save(p, [{"key": "AAPL", "qty": 5}], "segredo")
+    assert "AAPL" not in open(p).read()
+    assert vault.load(p, "segredo") == [{"key": "AAPL", "qty": 5}]
+    with pytest.raises(ValueError):
+        vault.load(p, "errada")
+    assert vault.load(str(tmp_path / "nao-existe.enc"), "x") == []
+
+
+def test_parse_buy():
+    from bot.telegram_bot import parse_buy
+    b = parse_buy(["btc", "0,01", "95000", "stop", "88000", "alvo", "120000"])
+    assert b == {"sym": "BTC", "qty": 0.01, "price": 95000, "stop": 88000, "target": 120000, "currency": "EUR"}
+    assert parse_buy(["AAPL", "5", "250$"])["currency"] == "USD"
+    with pytest.raises(ValueError):
+        parse_buy(["AAPL", "5"])
+    with pytest.raises(ValueError):
+        parse_buy(["AAPL", "5", "250", "stop", "300"])
+
+
+class FakeTelegram:
+    def __init__(self, texts, chat="42"):
+        self.updates = [{"update_id": i + 1, "message": {"chat": {"id": int(chat)}, "text": t}} for i, t in enumerate(texts)]
+
+
+def tg_cfg(tmp_path, **kw):
+    return cfg(tmp_path, stocks=["AAPL", "XOM"], crypto_top_n=2, buy_score=60, telegram_token="t", telegram_chat_id="42", **kw)
+
+
+def test_telegram_commands_add_list_sell(tmp_path):
+    from bot.telegram_bot import TelegramCommands
+    eng = Engine(tg_cfg(tmp_path), market=FakeMarket())
+    sent = []
+    eng.notifier.send = sent.append
+    eng.tick()
+    eng.eurusd = 1.1
+    tg = TelegramCommands(eng, str(tmp_path / "tg.json"))
+    msgs = ["/comprei aapl 5 100", "/comprei BTC 0,5 50000 $", "/posicoes", "/vendi AAPL 2", "/vendi btc", "/xyz"]
+    tg.fetch = lambda: [*FakeTelegram(msgs).updates, {"update_id": 99, "message": {"chat": {"id": 7}, "text": "/comprei AAPL 1 1"}}]
+    assert tg.poll() == len(msgs)                      # a mensagem de outro chat é ignorada
+    assert sent[0].startswith("✅ Registado: 5 AAPL") and "110 USD" in sent[0]
+    assert "BTC" in sent[1] and "AAPL" in sent[2] and "Ficas com 3" in sent[3] and "removido" in sent[4]
+    assert "Comandos" in sent[5]
+    assert [(h["key"], h["qty"]) for h in eng.holdings.items] == [("AAPL", 3)]
+    assert eng.holdings.items[0]["entry"] == pytest.approx(110)
+    assert TelegramCommands(eng, str(tmp_path / "tg.json")).offset == 100
+
+
+def test_site_keeps_telegram_holdings_encrypted_and_private(tmp_path):
+    import json
+    from bot import site, vault
+    from bot.telegram_bot import TelegramCommands
+    c = tg_cfg(tmp_path / "state")
+    eng = Engine(c, market=FakeMarket())
+    sent = []
+    eng.notifier.send = sent.append
+    TelegramCommands.fetch = lambda self: FakeTelegram(["/comprei XOM 10 1000 $"]).updates
+    try:
+        out = tmp_path / "site"
+        site.run_once(c, str(out), engine=eng, holdings_key="segredo")
+    finally:
+        del TelegramCommands.fetch
+    state_dir = tmp_path / "state"
+    assert not (state_dir / "holdings.json").exists()
+    mine = vault.load(str(state_dir / "holdings.enc"), "segredo")
+    assert mine[0]["key"] == "XOM" and vault.load(str(out / "holdings.enc"), "segredo") == mine
+    raw = (out / "state.json").read_text()
+    s = json.loads(raw)
+    xom = next(r for r in s["signals"] if r["key"] == "XOM")
+    assert not xom["held"] and "Posição registada" not in raw and s["holdings"] == []
+    assert any("XOM" in m and ("Stop" in m or "VENDER" in m or "vender" in m) for m in sent)   # alerta chegou ao Telegram
+    # sem chave: não aceita posições
+    eng2 = Engine(tg_cfg(tmp_path / "s2"), market=FakeMarket())
+    sent2 = []
+    eng2.notifier.send = sent2.append
+    TelegramCommands.fetch = lambda self: FakeTelegram(["/comprei XOM 1 10 $"]).updates
+    try:
+        site.run_once(eng2.cfg, str(tmp_path / "site2"), engine=eng2, holdings_key="")
+    finally:
+        del TelegramCommands.fetch
+    assert "HOLDINGS_KEY" in sent2[0] and not eng2.holdings.items

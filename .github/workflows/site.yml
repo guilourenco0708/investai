@@ -1,15 +1,16 @@
-# Site no GitHub Pages: a cada 30 min corre uma ronda completa de análise e publica o site.
+# Site no GitHub Pages: a cada 10 min corre uma ronda completa de análise e publica o site.
 # O estado (carteira simulada, análises, histórico) fica guardado no ramo "data".
 #
 # Ativar uma vez: Settings → Pages → Build and deployment → Source: "GitHub Actions".
 # Opcional (Settings → Secrets and variables → Actions):
-#   Secrets:   TELEGRAM_TOKEN, TELEGRAM_CHAT_ID  (alertas no Telegram)
+#   Secrets:   TELEGRAM_TOKEN, TELEGRAM_CHAT_ID  (alertas e comandos no Telegram)
+#              HOLDINGS_KEY  (palavra-passe que cifra as posições que registas pelo Telegram)
 #   Variables: STOCKS, STOCKS_TOP_N, CRYPTO_TOP_N, CRYPTO_EXTRA, BLOCKLIST, MODE, BUY_SCORE, ...
 name: Site
 
 on:
   schedule:
-    - cron: "7,37 * * * *"     # a cada 30 min (o GitHub pode atrasar alguns minutos)
+    - cron: "3-59/10 * * * *"  # a cada 10 min (o GitHub pode atrasar alguns minutos)
   workflow_dispatch:            # botão "Run workflow" para correr já
   push:
     branches: [main]
@@ -57,6 +58,7 @@ jobs:
           DATA_DIR: state
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          HOLDINGS_KEY: ${{ secrets.HOLDINGS_KEY }}
           MODE: ${{ vars.MODE }}
           STOCKS: ${{ vars.STOCKS }}
           STOCKS_TOP_N: ${{ vars.STOCKS_TOP_N }}
@@ -70,14 +72,14 @@ jobs:
         run: |
           mkdir -p _site
           cp -r app/. _site/
-          python -m bot --once --out _site/data --interval 30
+          python -m bot --once --out _site/data --interval 10
 
       - name: Guardar estado
         run: |
           cd state
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          # um só commit (sem histórico) para o repositório não crescer a cada 30 min
+          # um só commit (sem histórico) para o repositório não crescer a cada ronda
           git checkout --quiet --orphan snapshot
           git add -A
           git commit --quiet -m "Estado $(date -u +%Y-%m-%dT%H:%MZ)"

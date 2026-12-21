@@ -128,10 +128,11 @@ class Engine:
             self.holdings.save()
 
     # ------------------------------------------------------------------- util
-    def event(self, level: str, msg: str, key: str | None = None) -> None:
+    def event(self, level: str, msg: str, key: str | None = None, private: bool = False) -> None:
+        """private=True: diz respeito às tuas posições reais (o site público não o mostra)."""
         getattr(log, "warning" if level == "warn" else "info", log.info)(msg)
         with self.lock:
-            self.events.appendleft({"t": _now(), "level": level, "msg": msg, "key": key})
+            self.events.appendleft({"t": _now(), "level": level, "msg": msg, "key": key, "private": private})
 
     def notify_once(self, dedupe: str, text: str) -> bool:
         """Envia no máximo um alerta por dia para cada (dono, ativo, regra)."""
@@ -324,7 +325,8 @@ class Engine:
         rec = self.recommendation(key, held)
         sym = display(key)
         if m["action"] != prev and (prev or m["action"] in ("buy", "trim", "sell")):
-            self.event("analysis", f"{sym}: {ACTION_PT[m['action']]} ({m['confidence']:.0%}). {m.get('thesis', '')[:160]}", key)
+            self.event("analysis", f"{sym}: {ACTION_PT[m['action']]} ({m['confidence']:.0%}). {m.get('thesis', '')[:160]}", key,
+                       private=key in self.holdings.keys())
         if (not held and m["action"] == "buy" and rec["final"] >= self.cfg.buy_score
                 and m["confidence"] >= self.cfg.min_confidence):
             self.notify_once(f"buy:{key}", (
@@ -574,7 +576,7 @@ class Engine:
             h = self.holdings.add(key, qty, entry, stop, target, note)
         self._ensure_in_universe(key)
         self.queue.append(key)
-        self.event("info", f"Posição registada: {qty:g} {display(key)} a {entry:.4g} USD. Vou analisá-la já.", key)
+        self.event("info", f"Posição registada: {qty:g} {display(key)} a {entry:.4g} USD. Vou analisá-la já.", key, private=True)
         self._wake.set()
         return h
 
