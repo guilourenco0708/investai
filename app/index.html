@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>InvestAI</title>
+  <meta name="description" content="Agentes de IA que analisam ações e criptomoedas e dizem quando comprar e quando vender.">
+  <meta name="theme-color" content="#070a14">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="InvestAI">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="aurora" aria-hidden="true"><span></span><span></span><span></span></div>
+
+  <header class="top glass">
+    <div class="brand">
+      <div class="logo" aria-hidden="true"></div>
+      <div>
+        <div class="brand-name">InvestAI</div>
+        <div class="brand-sub" id="brandSub">Agentes de IA · ações e cripto</div>
+      </div>
+    </div>
+    <span class="pill status" id="statusPill"><i class="dot"></i><span>A ligar…</span></span>
+    <button class="icon-btn" id="settingsBtn" aria-label="Definições">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+    </button>
+  </header>
+
+  <div id="banner" class="banner glass" hidden></div>
+
+  <main class="shell">
+    <!-- ============================== INÍCIO -->
+    <section class="view" data-view="home">
+      <div class="glass card hero">
+        <div class="card-head">
+          <div>
+            <div class="label">Carteira simulada</div>
+            <div class="big" id="equity">—</div>
+            <div class="delta" id="pnlLine">—</div>
+          </div>
+          <div class="seg" id="rangeSeg" role="tablist" aria-label="Período do gráfico">
+            <button data-r="86400">24h</button><button data-r="604800" class="on">7d</button><button data-r="2592000">30d</button><button data-r="0">Tudo</button>
+          </div>
+        </div>
+        <div class="chart" id="equityChart"></div>
+      </div>
+
+      <div class="section-head outside"><h2>Vender agora</h2><span class="muted small" id="alertCount"></span></div>
+      <div class="glass card list" id="alertsList"></div>
+
+      <div class="section-head outside"><h2>Melhores para comprar</h2><button class="link" data-goto="signals" data-filter="buy">Ver todos</button></div>
+      <div class="cards" id="topBuys"></div>
+
+      <div class="grid2">
+        <div class="glass card">
+          <div class="label">Agentes de IA</div>
+          <div class="ai-model" id="aiModel">—</div>
+          <div class="muted small" id="aiStatus">—</div>
+          <div class="ai-stats" id="aiStats"></div>
+          <button class="btn primary wide" id="analyzeBtn">
+            <svg viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg>
+            Analisar agora
+          </button>
+        </div>
+        <div class="glass card">
+          <div class="label">Mercado</div>
+          <div class="market" id="marketBox"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================== SINAIS -->
+    <section class="view" data-view="signals" hidden>
+      <div class="section-head outside">
+        <div><h2>Sinais</h2><p class="muted small" id="signalsSub">Pontuação = 50% screener + 50% agentes de IA</p></div>
+      </div>
+      <div class="filters">
+        <div class="seg" id="kindSeg"><button data-k="all" class="on">Tudo</button><button data-k="stock">Ações</button><button data-k="crypto">Cripto</button></div>
+        <div class="seg" id="actSeg"><button data-a="all" class="on">Todos</button><button data-a="buy">Comprar</button><button data-a="sell">Vender</button></div>
+      </div>
+      <input class="search" id="search" type="search" placeholder="Procurar (ex.: NVDA, SOL)" autocomplete="off">
+      <div class="glass card list" id="signalsList"></div>
+    </section>
+
+    <!-- ============================== CARTEIRA -->
+    <section class="view" data-view="portfolio" hidden>
+      <div class="seg full" id="pfSeg"><button data-p="mine" class="on">As minhas posições</button><button data-p="paper">Simulada</button></div>
+
+      <div id="pfMine">
+        <div class="section-head outside">
+          <div><h2>As minhas posições</h2><p class="muted small">Regista o que tens na corretora. Os agentes dizem-te quando vender.</p></div>
+          <button class="btn primary" id="addHoldingBtn"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Adicionar</button>
+        </div>
+        <div id="holdingsList" class="stack"></div>
+      </div>
+
+      <div id="pfPaper" hidden>
+        <div class="glass card kpis" id="paperKpis"></div>
+        <div class="section-head outside"><h2>Posições simuladas</h2><span class="muted small" id="paperCount"></span></div>
+        <div id="paperList" class="stack"></div>
+        <div class="section-head outside"><h2>Ordens simuladas</h2></div>
+        <div class="glass card list" id="tradesList"></div>
+      </div>
+    </section>
+
+    <!-- ============================== ATIVIDADE -->
+    <section class="view" data-view="activity" hidden>
+      <div class="section-head outside"><h2>Atividade</h2><p class="muted small">Decisões dos agentes, alertas e ordens</p></div>
+      <ul class="glass card feed" id="eventsList"></ul>
+    </section>
+
+    <p class="foot muted small">Não é aconselhamento financeiro. Os agentes podem errar e o desempenho passado não garante resultados futuros. Decide sempre tu e investe só o que podes perder.</p>
+  </main>
+
+  <nav class="tabbar glass" aria-label="Navegação">
+    <button data-tab="home" class="on"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg><span>Início</span></button>
+    <button data-tab="signals"><svg viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8M14 7h7v7"/></svg><span>Sinais</span></button>
+    <button data-tab="portfolio"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg><span>Carteira</span><i class="badge" id="pfBadge" hidden></i></button>
+    <button data-tab="activity"><svg viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg><span>Atividade</span></button>
+  </nav>
+
+  <!-- ============================== DETALHE DO ATIVO -->
+  <div class="sheet-bg" id="sheetBg" hidden>
+    <div class="sheet glass" role="dialog" aria-modal="true" aria-labelledby="dTitle">
+      <div class="grab" aria-hidden="true"></div>
+      <button class="icon-btn close" id="sheetClose" aria-label="Fechar"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      <div id="sheetBody"></div>
+    </div>
+  </div>
+
+  <!-- ============================== MODAIS -->
+  <div class="modal-bg" id="holdingModal" hidden>
+    <form class="modal glass" id="holdingForm">
+      <h3>Adicionar posição</h3>
+      <p class="muted small">O que compraste na tua corretora ou exchange. Os preços são em USD.</p>
+      <div class="seg full" id="hKindSeg"><button type="button" data-k="stock" class="on">Ação</button><button type="button" data-k="crypto">Cripto</button></div>
+      <label>Símbolo<input name="symbol" required maxlength="20" placeholder="AAPL, EDP.LS, BTC…" autocapitalize="characters"></label>
+      <div class="row2">
+        <label>Quantidade<input name="qty" required type="number" step="any" min="0" inputmode="decimal"></label>
+        <label>Preço de compra (USD)<input name="entry" required type="number" step="any" min="0" inputmode="decimal"></label>
+      </div>
+      <div class="row2">
+        <label>Stop (opcional)<input name="stop" type="number" step="any" min="0" inputmode="decimal" placeholder="os agentes sugerem"></label>
+        <label>Alvo (opcional)<input name="target" type="number" step="any" min="0" inputmode="decimal" placeholder="os agentes sugerem"></label>
+      </div>
+      <label>Nota<input name="note" maxlength="200" placeholder="ex.: comprei na Degiro"></label>
+      <div class="modal-actions">
+        <button type="button" class="btn" data-close>Cancelar</button>
+        <button type="submit" class="btn primary">Guardar</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="modal-bg" id="settingsModal" hidden>
+    <div class="modal glass">
+      <h3>Definições</h3>
+      <label>Moeda de apresentação</label>
+      <div class="seg full" id="curSeg"><button data-c="USD">USD</button><button data-c="EUR">EUR</button></div>
+      <label>Token de acesso<input id="tokenInput" type="password" autocomplete="off" placeholder="DASHBOARD_TOKEN do .env"></label>
+      <div class="settings-info muted small" id="settingsInfo"></div>
+      <div class="danger-zone">
+        <button class="btn" data-cmd="pause" id="pauseBtn">Pausar</button>
+        <button class="btn danger" data-cmd="close_all">Fechar simulada</button>
+        <button class="btn danger" data-cmd="reset_paper">Reiniciar simulada</button>
+      </div>
+      <div class="modal-actions"><button class="btn primary" data-close>Fechar</button></div>
+    </div>
+  </div>
+
+  <div class="modal-bg" id="confirmModal" hidden>
+    <div class="modal glass">
+      <h3 id="confirmTitle">Tens a certeza?</h3>
+      <p class="muted" id="confirmText"></p>
+      <div class="modal-actions"><button class="btn" data-close>Cancelar</button><button class="btn danger" id="confirmOk">Confirmar</button></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" hidden></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

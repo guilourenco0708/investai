@@ -1,0 +1,11 @@
+services:
+  investai:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DASHBOARD_HOST: 0.0.0.0
+    ports:
+      - "127.0.0.1:8000:8000"   # só local; usa Tailscale ou um proxy HTTPS para o telemóvel
+    volumes:
+      - ./data:/app/data
