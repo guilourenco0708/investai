@@ -184,7 +184,7 @@ h2 { font-size: 17px; margin: 0; letter-spacing: -.01em; }
 .feed li { display: grid; grid-template-columns: 32px 1fr; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); font-size: 14px; line-height: 1.4; }
 .feed li:first-child { border-top: 0; }
 .feed .fi { width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; font-size: 13px; background: rgba(255,255,255,.06); }
-.feed .fi.ai { background: rgba(139,108,255,.18); color: #cbbcff; }
+.feed .fi.analysis { background: rgba(139,108,255,.18); color: #cbbcff; }
 .feed .fi.trade { background: rgba(74,168,255,.16); color: var(--blue); }
 .feed .fi.warn { background: rgba(255,198,92,.14); color: var(--warn); }
 .feed .fi.error { background: rgba(255,107,139,.14); color: var(--down); }

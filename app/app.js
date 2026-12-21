@@ -80,7 +80,7 @@
   async function command(action, key) {
     try {
       await api("/api/control", { method: "POST", body: JSON.stringify({ action, key }) });
-      toast(action === "analyze" ? "Os agentes vão analisar. Os resultados aparecem em Atividade." : "Feito.");
+      toast(action === "analyze" ? "A analisar. As mudanças aparecem em Atividade." : "Feito.");
       await load();
     } catch (e) { if (e.message !== "auth") toast(`Erro: ${e.message}`); }
   }
@@ -103,16 +103,14 @@
     const s = state;
     if (DEMO) setStatus("demo", "Demo");
     else if (s.status === "paused") setStatus("paused", "Em pausa");
-    else if (s.ai.running) setStatus("thinking", s.ai.current ? `A analisar ${s.ai.current}` : "A analisar");
+    else if (s.analysis.running) setStatus("thinking", s.analysis.current ? `A analisar ${s.analysis.current}` : "A analisar");
     else setStatus("running", "Ativo");
-    $("brandSub").textContent = s.ai.enabled ? `Agentes Claude · ${s.signals.length} ativos` : `Modo regras · ${s.signals.length} ativos`;
+    $("brandSub").textContent = `Ações e cripto · ${s.signals.length} ativos`;
     $("pauseBtn").textContent = s.status === "paused" ? "Retomar" : "Pausar";
     $("pauseBtn").dataset.cmd = s.status === "paused" ? "resume" : "pause";
 
     const b = $("banner");
     if (s.last_error) { b.hidden = false; b.className = "banner glass err"; b.textContent = `Erro no último ciclo: ${s.last_error}`; }
-    else if (!s.ai.enabled && !DEMO) { b.hidden = false; b.className = "banner glass"; b.textContent = "Sem ANTHROPIC_API_KEY: os sinais vêm só das regras. Adiciona a chave no .env para ligar os agentes de IA."; }
-    else if (s.ai.usage.last_error && s.ai.usage.errors) { b.hidden = false; b.className = "banner glass"; b.textContent = `IA: ${s.ai.usage.last_error}`; }
     else if (!s.signals.length) { b.hidden = false; b.className = "banner glass"; b.textContent = "A recolher dados de mercado… o primeiro ciclo demora 1–2 minutos."; }
     else b.hidden = true;
 
@@ -162,13 +160,13 @@
         <p>${esc(r.thesis || r.reasons.join(" · "))}</p>
         <div class="plan"><div><div class="label">Stop</div><b>${price(r.stop)}</b></div><div><div class="label">Alvo</div><b>${price(r.target)}</b></div><div><div class="label">Confiança</div><b>${r.confidence != null ? Math.round(r.confidence * 100) + "%" : "—"}</b></div></div>
       </div>`).join("")
-      : `<div class="glass card empty" style="grid-column:1/-1">Ainda sem candidatos. Os agentes estão a ver o mercado.</div>`;
+      : `<div class="glass card empty" style="grid-column:1/-1">Ainda sem candidatos. A análise está a ver o mercado.</div>`;
 
-    const ai = s.ai, u = ai.usage;
-    $("aiModel").textContent = ai.enabled ? ai.model : "Regras (sem IA)";
-    $("aiStatus").textContent = ai.running ? `A analisar ${ai.current || "…"}` : `Última ronda ${ago(ai.last_cycle)}${ai.next_cycle ? ` · próxima ${inT(ai.next_cycle)}` : ""}`;
-    $("aiStats").innerHTML = `<div><span class="label">Analisados</span><b>${ai.analyzed}</b></div><div><span class="label">Chamadas hoje</span><b>${u.calls}/${ai.daily_limit}</b></div><div><span class="label">Custo hoje</span><b>${ai.enabled ? "$" + u.cost_today.toFixed(2) : "—"}</b></div>`;
-    $("analyzeBtn").disabled = ai.running;
+    const an = s.analysis;
+    $("anTitle").textContent = an.running ? "A analisar…" : `${an.buys} para comprar · ${an.sells} para vender`;
+    $("anStatus").textContent = an.running ? `A analisar ${an.current || "…"}` : `Última análise ${ago(an.last_cycle)}${an.next_cycle ? ` · próxima ${inT(an.next_cycle)}` : ""}`;
+    $("anStats").innerHTML = `<div><span class="label">Analisados</span><b>${an.analyzed}/${an.total}</b></div><div><span class="label">Ações</span><b>${s.signals.filter((r) => r.kind === "stock").length}</b></div><div><span class="label">Cripto</span><b>${s.signals.filter((r) => r.kind === "crypto").length}</b></div>`;
+    $("analyzeBtn").disabled = an.running;
 
     const m = s.market || {};
     const line = (label, d) => d ? `<div><span>${label}</span><span><span class="num">${price(d.price)}</span> <span class="${cls(d.ret_1d)} small">${pct(d.ret_1d)}</span></span></div>` : "";
@@ -190,7 +188,7 @@
         ${ico(r.sym, r.kind)}
         <div class="row-main">
           <div class="row-title">${esc(r.sym)}</div>
-          <div class="row-sub">${r.held ? '<span class="tag">TENS</span> ' : ""}${r.ai_mode === "ai" ? '<span class="tag" title="Analisado pelos agentes de IA">IA</span> ' : ""}${esc(r.name)}</div>
+          <div class="row-sub">${r.held ? '<span class="tag">TENS</span> ' : ""}${esc(r.name)}</div>
         </div>
         <div class="row-end"><span class="num">${price(r.price)}</span><span class="small ${cls(r.ret_1d)}">${pct(r.ret_1d)}</span></div>
         ${scoreRing(r.final)}
@@ -231,7 +229,7 @@
     $("pfMine").hidden = pfTab !== "mine";
     $("pfPaper").hidden = pfTab !== "paper";
     $("holdingsList").innerHTML = s.holdings.length ? s.holdings.map((h) => posCard(h, true)).join("")
-      : `<div class="glass card empty">Ainda não registaste posições.<br>Adiciona o que compraste e os agentes passam a vigiar quando deves vender.</div>`;
+      : `<div class="glass card empty">Ainda não registaste posições.<br>Adiciona o que compraste e a app passa a vigiar quando deves vender.</div>`;
     const p = s.portfolio;
     $("paperKpis").innerHTML = `
       <div><div class="label">Valor</div><div class="v">${money(p.equity)}</div></div>
@@ -240,7 +238,7 @@
       <div><div class="label">Comissões</div><div class="v">${money(p.fees)}</div></div>`;
     $("paperCount").textContent = `${p.positions.length}/${s.settings.max_positions}`;
     $("paperList").innerHTML = p.positions.length ? p.positions.map((x) => posCard(x, false)).join("")
-      : `<div class="glass card empty">${s.mode === "paper" ? "Sem posições. A carteira simulada compra quando os agentes aprovam um sinal." : "Modo advisor: a carteira simulada está desligada (MODE=paper para a ligar)."}</div>`;
+      : `<div class="glass card empty">${s.mode === "paper" ? "Sem posições. A carteira simulada compra quando a análise dá um sinal de compra." : "Modo advisor: a carteira simulada está desligada (MODE=paper para a ligar)."}</div>`;
     $("tradesList").innerHTML = s.trades.length ? s.trades.slice(0, 40).map((t) => `
       <div class="row" data-key="${esc(t.key)}">${ico(t.sym, t.key.endsWith("-USD") ? "crypto" : "stock")}
         <div class="row-main"><div class="row-title">${t.side === "buy" ? "Compra" : "Venda"} ${esc(t.sym)}</div><div class="row-sub">${esc(t.why || t.rule)}</div></div>
@@ -249,7 +247,7 @@
   }
 
   // ----- Atividade
-  const FI = { ai: "✦", trade: "⇄", warn: "!", error: "×", info: "•" };
+  const FI = { analysis: "✦", trade: "⇄", warn: "!", error: "×", info: "•" };
   function renderActivity() {
     $("eventsList").innerHTML = state.events.length ? state.events.map((e) => `
       <li ${e.key ? `data-key="${esc(e.key)}" style="cursor:pointer"` : ""}><div class="fi ${esc(e.level)}">${FI[e.level] || "•"}</div>
@@ -321,7 +319,7 @@
       <div class="chart" id="assetChart"></div>
       <div class="d-verdict">${scoreRing(d.final)}
         <div style="flex:1"><div>${act(d.action)}</div>
-          <div class="small muted" style="margin-top:6px">${d.confidence != null ? `Confiança ${Math.round(d.confidence * 100)}% · ` : ""}${an ? (an.mode === "ai" ? "agentes de IA" : "regras") + " · " + ago(an.t) : "ainda não analisado pelos agentes"}${d.horizon ? " · " + HORIZON[d.horizon] : ""}</div></div>
+          <div class="small muted" style="margin-top:6px">${d.confidence != null ? `Confiança ${Math.round(d.confidence * 100)}% · ` : ""}${an ? "analisado " + ago(an.t) : "ainda não analisado"}${d.horizon ? " · " + HORIZON[d.horizon] : ""}</div></div>
       </div>
       <div class="plan">
         <div><div class="label">Entrada</div><b>${m ? price(m.entry_low) : price(d.price)}</b></div>
@@ -329,22 +327,21 @@
         <div><div class="label">Alvo</div><b class="up">${price(d.target)}</b></div>
       </div>
       ${m && m.sell_when ? `<div class="advice" style="margin-top:12px"><b>Quando vender:</b> ${esc(m.sell_when)}</div>` : ""}
-      ${an && an.note ? `<p class="small muted">${esc(an.note)}</p>` : ""}
-      ${m ? `<div class="d-sec"><h3>Decisão do gestor</h3><div class="agent"><p style="margin:0">${esc(m.thesis)}</p>${m.risks && m.risks.length ? `<ul>${m.risks.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}</div></div>` : ""}
-      ${an ? `<div class="d-sec"><h3>Pareceres dos agentes</h3>
-        ${agent("Analista técnico", "📈", A.technical)}
+      ${m ? `<div class="d-sec"><h3>Decisão</h3><div class="agent"><p style="margin:0">${esc(m.thesis)}</p>${m.risks && m.risks.length ? `<ul>${m.risks.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}</div></div>` : ""}
+      ${an ? `<div class="d-sec"><h3>Análise</h3>
+        ${agent("Técnica", "📈", A.technical)}
         ${agent("Notícias e sentimento", "📰", A.news)}
-        ${agent("Gestor de risco", "🛡️", A.risk, A.risk ? `<p class="small muted">Máximo na carteira: ${Math.round(A.risk.max_position_pct * 100)}%</p>` : "")}
+        ${agent("Risco", "🛡️", A.risk, A.risk ? `<p class="small muted">Máximo na carteira: ${Math.round(A.risk.max_position_pct * 100)}%</p>` : "")}
       </div>` : ""}
       <div class="d-sec"><h3>Indicadores</h3><div class="ind-grid">
-        ${I("Pontuação screener", n2(d.quant, 0))}${I("RSI 14", n2(ind.rsi, 0))}${I("MACD hist.", ind.macd_hist == null ? "—" : (ind.macd_hist > 0 ? "▲ " : "▼ ") + Math.abs(ind.macd_hist).toPrecision(2))}
+        ${I("Pontuação técnica", n2(d.quant, 0))}${I("RSI 14", n2(ind.rsi, 0))}${I("MACD hist.", ind.macd_hist == null ? "—" : (ind.macd_hist > 0 ? "▲ " : "▼ ") + Math.abs(ind.macd_hist).toPrecision(2))}
         ${I("Média 50d", ind.sma50 ? price(ind.sma50) : "—")}${I("Média 200d", ind.sma200 ? price(ind.sma200) : "—")}${I("ATR", ind.atr_pct == null ? "—" : (ind.atr_pct * 100).toFixed(1) + "%")}
         ${I("1 mês", pct(ind.ret_1m))}${I("3 meses", pct(ind.ret_3m))}${I("1 ano", pct(ind.ret_1y))}
         ${I("Volatilidade", ind.vol_30d == null ? "—" : Math.round(ind.vol_30d * 100) + "%")}${I("Do máximo", pct(ind.drawdown))}${I("Volume vs média", ind.volume_ratio == null ? "—" : n2(ind.volume_ratio, 2) + "×")}
       </div>${d.reasons && d.reasons.length ? `<p class="small muted">${esc(d.reasons.join(" · "))}</p>` : ""}</div>
       ${d.news && d.news.length ? `<div class="d-sec"><h3>Notícias</h3><div class="news">${d.news.map((n) => `<a href="${esc(n.link)}" target="_blank" rel="noopener noreferrer">${esc(n.title)}<span>${n.t ? when(n.t) : ""}</span></a>`).join("")}</div></div>` : ""}
       <div class="d-actions">
-        <button class="btn primary" data-analyze="${esc(d.key)}" ${state && state.ai.running ? "disabled" : ""}>Analisar agora</button>
+        <button class="btn primary" data-analyze="${esc(d.key)}" ${state && state.analysis.running ? "disabled" : ""}>Analisar agora</button>
         ${d.position && d.position.source === "tua" ? "" : `<button class="btn" data-own="${esc(d.key)}" data-kind="${esc(d.kind)}" data-price="${d.price}">Comprei este</button>`}
       </div>`;
     const lines = [];
@@ -364,8 +361,8 @@
     document.querySelectorAll("#curSeg button").forEach((b) => b.classList.toggle("on", b.dataset.c === cur));
     const s = state && state.settings;
     $("settingsInfo").innerHTML = (msg ? `<p style="color:var(--warn)">${esc(msg)}</p>` : "") + (s ? `
-      Compra quando a pontuação ≥ ${s.buy_score} e a confiança da IA ≥ ${Math.round(s.min_ai_confidence * 100)}%.<br>
-      Preços a cada ${Math.round(s.poll_seconds / 60)} min · agentes a cada ${Math.round(s.ai_refresh_minutes / 60 * 10) / 10} h.<br>
+      Compra quando a pontuação ≥ ${s.buy_score} e a confiança ≥ ${Math.round(s.min_confidence * 100)}%.<br>
+      Preços a cada ${Math.round(s.poll_seconds / 60)} min · análise completa a cada ${s.analysis_minutes} min.<br>
       Máximo ${s.max_positions} posições, ${Math.round(s.max_position_pct * 100)}% cada.<br>
       Alertas Telegram: ${s.telegram ? "ligados" : "desligados (TELEGRAM_TOKEN no .env)"}.` : "");
     openModal("settingsModal");
@@ -465,7 +462,7 @@
         stop: toUsd(f.stop.value), target: toUsd(f.target.value), note: f.note.value.trim() };
       try {
         await api("/api/holdings", { method: "POST", body: JSON.stringify(body) });
-        closeModals(); toast("Posição guardada. Os agentes vão analisá-la."); load();
+        closeModals(); toast("Posição guardada. Vou analisá-la já."); load();
       } catch (err) { if (err.message !== "auth") toast(`Erro: ${err.message}`); }
     });
 
@@ -495,7 +492,7 @@
       const sym = key.replace(/-USD$/, "");
       return { key, sym, name: kind === "crypto" ? sym : name, kind, price: px, ret_1d: (rnd() - 0.45) * 0.05, ret_1m: (rnd() - 0.4) * 0.2,
         rsi: 40 + rnd() * 30, quant: final - 4, final, action, confidence: 0.55 + rnd() * 0.3, stop: px * 0.9, target: px * 1.22,
-        ai_mode: "ai", analyzed_at: now - 3600 * (1 + i), held: ["BTC-USD", "ETH-USD", "MSFT", "AAPL"].includes(key), market_open: true, horizon: "medium",
+        analyzed_at: now - 3600 * (1 + i), held: ["BTC-USD", "ETH-USD", "MSFT", "AAPL"].includes(key), market_open: true, horizon: "medium",
         reasons: ["acima da média de 50 dias", "MACD a subir", "momento 3m +18%"],
         thesis: { buy: "Tendência de fundo forte com momento a acelerar e notícias de procura acima do esperado. Entrada com stop curto abaixo da média de 50 dias.",
           add: "A tendência mantém-se intacta e o risco/retorno continua favorável para reforçar em recuos.",
@@ -513,7 +510,7 @@
       return h;
     });
     holdings[2].alerts = [{ owner: "tua", id: "demo2", key: "ETH-USD", sym: "ETH", rule: "ai", action: "trim", urgency: "medium", price: by["ETH-USD"].price, pnl_pct: holdings[2].pnl_pct,
-      msg: "Agentes de IA recomendam vender parte (confiança 72%). Realiza 1/3 entre 3 600 e 3 750 USD e sobe o stop para 3 200." }];
+      msg: "A análise recomenda vender parte (confiança 72%). Subida esticada (RSI 81) com 52% de lucro: realizar parte." }];
     holdings[3].action = "sell";
     holdings[3].alerts = [{ owner: "tua", id: "demo3", key: "AAPL", sym: "AAPL", rule: "stop", action: "sell", urgency: "high", price: by["AAPL"].price, pnl_pct: holdings[3].pnl_pct,
       msg: "Stop atingido (249 USD). Vender tudo." }];
@@ -523,22 +520,21 @@
       return { key: k, sym: a.sym, kind: a.kind, qty: q, entry: e, price: a.price, value: q * a.price, pnl: q * (a.price - e), pnl_pct: a.price / e - 1, stop: a.stop, target: a.target, action: a.action, final: a.final }; });
     const state = {
       mode: "paper", status: "running", last_tick: now - 40, last_error: "", eurusd: 1.085,
-      ai: { enabled: true, model: "claude-opus-5-5", running: false, current: "", last_cycle: now - 5400, next_cycle: now + 9000, queue: [], analyzed: 11, daily_limit: 200,
-        usage: { calls: 44, cost_today: 1.12, errors: 0, last_error: "" } },
+      analysis: { running: false, current: "", last_cycle: now - 900, next_cycle: now + 900, analyzed: 13, total: 13, buys: 3, sells: 1 },
       market: { SPY: { price: 668.2, ret_1d: 0.0042 }, "BTC-USD": { price: 98500, ret_1d: -0.013 } },
       portfolio: { equity: eq, cash: eq - positions.reduce((s, p) => s + p.value, 0), start: 10000, pnl_total: eq - 10000, pnl_day: eq - hist[hist.length - 7][1], fees: 18.4, realized: 212, positions },
       holdings, alerts: holdings.flatMap((h) => h.alerts), signals: assets.map(({ closes, ...r }) => r).sort((a, b) => b.final - a.final),
       buys: ["NVDA", "SOL-USD", "ASML"], sells: ["ETH-USD"],
       events: [
-        { t: now - 600, level: "ai", msg: "NVDA: COMPRAR (78%). Tendência de fundo forte com momento a acelerar.", key: "NVDA" },
-        { t: now - 900, level: "ai", msg: "ETH: VENDER PARTE (72%). Subida muito rápida, RSI esticado.", key: "ETH-USD" },
+        { t: now - 600, level: "analysis", msg: "NVDA: COMPRAR (78%). Tendência de fundo forte com momento a acelerar.", key: "NVDA" },
+        { t: now - 900, level: "analysis", msg: "ETH: VENDER PARTE (72%). Subida muito rápida, RSI esticado.", key: "ETH-USD" },
         { t: now - 1500, level: "trade", msg: "[Simulada] Compra SOL ≈ 1 500 USD", key: "SOL-USD" },
-        { t: now - 5400, level: "info", msg: "Agentes a analisar 9 ativo(s): BTC, MSFT, ETH, AAPL, NVDA, SOL, ASML, LLY, LINK" },
+        { t: now - 5400, level: "info", msg: "Bot iniciado em modo PAPER." },
         { t: now - 86000, level: "info", msg: "Universo: 44 ações e 20 criptomoedas." }],
       trades: [{ t: now - 1500, key: "SOL-USD", sym: "SOL", side: "buy", usd: 1500, why: "Rompeu o máximo de 3 meses com volume." },
         { t: now - 90000, key: "TSLA", sym: "TSLA", side: "sell", usd: 1320, realized: -84, why: "Stop atingido." }],
       equity_history: hist,
-      settings: { buy_score: 65, min_ai_confidence: 0.6, poll_seconds: 300, ai_refresh_minutes: 240, max_positions: 10, max_position_pct: 0.15, telegram: true },
+      settings: { buy_score: 65, min_confidence: 0.5, poll_seconds: 300, analysis_minutes: 30, max_positions: 10, max_position_pct: 0.15, telegram: true },
     };
     const analysis = (a) => ({ mode: "ai", t: a.analyzed_at, manager: { action: a.action, confidence: a.confidence, horizon: "medium", entry_low: a.price * 0.97, entry_high: a.price,
       stop_loss: a.stop, take_profit: a.target, sell_when: a.sell_when, thesis: a.thesis, risks: ["Resultados trimestrais na próxima semana", "Mercado geral esticado"] },
@@ -559,7 +555,7 @@
             news: [{ title: `${a.sym}: analysts raise targets after strong quarter`, link: "#", t: now - 7200 }, { title: `What's next for ${a.sym} after the recent rally`, link: "#", t: now - 86400 }] };
         }
         if (path === "/api/holdings" && opts.method === "POST") { throw new Error("na demonstração não dá para guardar. Liga o servidor."); }
-        if (path === "/api/control") { if (JSON.parse(opts.body).action === "analyze") { state.ai.running = true; setTimeout(() => { state.ai.running = false; render(); }, 3000); } return { result: "ok" }; }
+        if (path === "/api/control") { if (JSON.parse(opts.body).action === "analyze") { state.analysis.running = true; setTimeout(() => { state.analysis.running = false; render(); }, 3000); } return { result: "ok" }; }
         throw new Error("indisponível na demonstração");
       },
     };

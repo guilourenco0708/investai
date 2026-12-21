@@ -6,7 +6,7 @@ posições que registas na app:
   2. trailing stop: estava em lucro e caiu X×ATR desde o máximo → vender tudo;
   3. alvo: chegou ao alvo → vender metade e subir o stop para o preço de entrada;
   4. tendência partida: abaixo da média de 50 dias, MACD negativo e pontuação baixa → vender;
-  5. agentes de IA: o gestor recomenda vender/vender parte com confiança suficiente.
+  5. análise: a recomendação passou a vender/vender parte com confiança suficiente.
 O stop nunca desce: só sobe à medida que o preço sobe.
 """
 from __future__ import annotations
@@ -58,11 +58,10 @@ def exit_signals(pos: dict, price: float, ind: dict, quant: float, analysis: dic
         out.append({"rule": "trend", "action": "sell", "urgency": "medium",
                     "msg": "Tendência partida: abaixo da média de 50 dias com MACD negativo."})
     m = (analysis or {}).get("manager") or {}
-    if m.get("action") in ("sell", "trim") and m.get("confidence", 0) >= cfg.min_ai_confidence:
-        who = "Agentes de IA" if analysis.get("mode") == "ai" else "Regras"
+    if m.get("action") in ("sell", "trim") and m.get("confidence", 0) >= cfg.min_confidence:
         verb = "vender tudo" if m["action"] == "sell" else "vender parte"
-        out.append({"rule": "ai", "action": m["action"], "urgency": "medium",
-                    "msg": f"{who} recomendam {verb} (confiança {m['confidence']:.0%}). {m.get('sell_when', '')}".strip()})
+        out.append({"rule": "analysis", "action": m["action"], "urgency": "medium",
+                    "msg": f"A análise recomenda {verb} (confiança {m['confidence']:.0%}). {m.get('thesis', '')}".strip()})
     return out
 
 

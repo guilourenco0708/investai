@@ -1,6 +1,5 @@
 """Screener quantitativo: dá uma pontuação 0–100 a cada ativo com base em tendência,
-momento, MACD, RSI e distância ao máximo. Corre sempre, sem custos. Os melhores
-candidatos seguem para os agentes de IA.
+momento, MACD, RSI e distância ao máximo. Corre a cada ciclo de preços, sem custos.
 """
 from __future__ import annotations
 
@@ -114,11 +113,11 @@ def stop_and_target(px: float, ind: dict, cfg: Config) -> tuple[float, float]:
     return stop, target
 
 
-def final_score(quant: float, ai: dict | None) -> float:
-    """Junta a pontuação quantitativa com o veredicto do gestor de IA (50/50)."""
-    if not ai:
+def final_score(quant: float, verdict: dict | None) -> float:
+    """Junta a pontuação técnica com a recomendação da análise (que inclui notícias e risco), 50/50."""
+    if not verdict:
         return quant
-    base = {"buy": 85, "add": 75, "hold": 55, "trim": 35, "sell": 15, "avoid": 20}.get(ai.get("action"), 50)
-    conf = max(0.0, min(1.0, float(ai.get("confidence") or 0.5)))
-    ai_score = 50 + (base - 50) * conf
-    return round(0.5 * quant + 0.5 * ai_score, 1)
+    base = {"buy": 85, "add": 75, "hold": 55, "trim": 35, "sell": 15, "avoid": 20}.get(verdict.get("action"), 50)
+    conf = max(0.0, min(1.0, float(verdict.get("confidence") or 0.5)))
+    v = 50 + (base - 50) * conf
+    return round(0.5 * quant + 0.5 * v, 1)

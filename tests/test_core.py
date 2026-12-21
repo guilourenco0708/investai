@@ -1,12 +1,10 @@
-import json
 import math
 import time
-from types import SimpleNamespace
 
 import pytest
 
 from bot import indicators
-from bot.agents import Committee, rules_committee
+from bot.analysis import analyze_asset
 from bot.config import Config
 from bot.engine import Engine
 from bot.market import parse_rss, parse_yahoo_chart, top_binance_rows
@@ -63,7 +61,7 @@ def test_stop_below_and_target_above_price():
     assert target - ind["price"] == pytest.approx(c.reward_risk * (ind["price"] - stop))
 
 
-def test_final_score_blends_ai():
+def test_final_score_blends_analysis():
     assert final_score(70, None) == 70
     assert final_score(70, {"action": "buy", "confidence": 1}) == pytest.approx(77.5)
     assert final_score(70, {"action": "sell", "confidence": 1}) == pytest.approx(42.5)
@@ -81,8 +79,8 @@ def test_exit_rules():
     assert exit_signals({**pos, "highest": 130}, 123, ind, 50, None, c)[0]["rule"] == "trailing"
     broken = {"atr": 2.0, "sma50": 110, "macd_hist": -1, "price": 100}
     assert [s["rule"] for s in exit_signals(pos, 100, broken, 20, None, c)] == ["trend"]
-    ai = {"mode": "ai", "manager": {"action": "sell", "confidence": 0.8, "sell_when": "já"}}
-    assert exit_signals(pos, 100, ind, 50, ai, c)[0]["rule"] == "ai"
+    an = {"manager": {"action": "sell", "confidence": 0.8, "thesis": "já"}}
+    assert exit_signals(pos, 100, ind, 50, an, c)[0]["rule"] == "analysis"
 
 
 def test_stop_only_rises():
@@ -145,81 +143,46 @@ def test_parse_rss():
     assert len(items) == 1 and items[0]["title"].startswith("Apple") and items[0]["t"] > 0
 
 
-# ------------------------------------------------------------------ agentes
-def ctx(price=100.0, position=None):
-    ind = indicators.compute(series(), price, "stock")
+# ------------------------------------------------------------------ análise
+def ctx(drift=0.003, position=None, news=()):
+    ind = indicators.compute(series(drift=drift), None, "stock")
     q, reasons = score_asset(ind)
-    return {"key": "AAPL", "name": "Apple", "kind": "stock", "price": price, "date": "2026-12-21",
-            "indicators": ind, "quant_score": q, "reasons": reasons, "news": [{"title": "Apple beats", "date": None}],
-            "position": position, "weekly_closes_usd": [], "market_context": {}}
+    return {"key": "AAPL", "name": "Apple", "kind": "stock", "price": ind["price"], "date": "2026-12-21",
+            "indicators": ind, "quant_score": q, "reasons": reasons, "position": position,
+            "news": [{"title": t, "date": None} for t in news]}
 
 
-def test_rules_committee_without_key():
-    res = Committee(cfg()).analyze(ctx())
-    assert res["mode"] == "rules" and "sem ANTHROPIC_API_KEY" in res["note"]
+def test_analysis_buy_in_uptrend_with_plan():
+    c = ctx(news=["Apple beats estimates", "Apple stock jumps on record sales"])
+    res = analyze_asset(c, cfg())
     m = res["manager"]
-    assert m["stop_loss"] < 100 < m["take_profit"]
+    assert m["action"] == "buy"
+    assert m["stop_loss"] < c["price"] < m["take_profit"]
+    assert m["entry_low"] <= c["price"] <= m["entry_high"]
+    assert "Vende tudo se fechar abaixo" in m["sell_when"]
+    assert res["analysts"]["news"]["stance"] == "bullish"
     assert set(res["analysts"]) == {"technical", "news", "risk"}
 
 
-class FakeMessages:
-    def __init__(self, replies):
-        self.replies, self.calls = replies, []
-
-    def create(self, **kw):
-        self.calls.append(kw)
-        system = kw["system"]
-        role = next(r for r in ("TÉCNICO", "NOTÍCIAS", "RISCO", "CARTEIRA") if r in system)
-        text = json.dumps(self.replies[role])
-        return SimpleNamespace(content=[SimpleNamespace(type="text", text=text)], stop_reason="end_turn",
-                               model=kw["model"], usage=SimpleNamespace(input_tokens=1000, output_tokens=200))
+def test_analysis_avoid_downtrend_and_sell_when_held():
+    assert analyze_asset(ctx(drift=-0.003), cfg())["manager"]["action"] == "avoid"
+    held = analyze_asset(ctx(drift=-0.003, position={"entry": 200, "pnl_pct": -0.3}), cfg())
+    assert held["manager"]["action"] == "sell"
+    up_held = analyze_asset(ctx(position={"entry": 50, "pnl_pct": 0.1}), cfg())
+    assert up_held["manager"]["action"] in ("hold", "add")
 
 
-def fake_committee(replies):
-    c = Committee(cfg())
-    msgs = FakeMessages(replies)
-    c.client = SimpleNamespace(messages=msgs, beta=SimpleNamespace(messages=msgs))
-    return c, msgs
+def test_no_buy_below_sma50():
+    c = ctx()
+    c["indicators"] = {**c["indicators"], "sma50": c["price"] * 1.05}
+    c["quant_score"] = 80
+    assert analyze_asset(c, cfg())["manager"]["action"] == "hold"
 
 
-ANALYST = {"stance": "bullish", "score": 140, "confidence": 0.7, "summary": "ok", "points": ["a"]}
-REPLIES = {"TÉCNICO": ANALYST, "NOTÍCIAS": ANALYST,
-           "RISCO": {"risk_level": "medium", "stop_loss": 90, "take_profit": 130, "max_position_pct": 0.9,
-                     "confidence": 0.6, "summary": "ok", "points": []},
-           "CARTEIRA": {"action": "buy", "confidence": 0.8, "horizon": "medium", "entry_low": 101, "entry_high": 98,
-                        "stop_loss": 150, "take_profit": 130, "sell_when": "abaixo de 90", "thesis": "boa", "risks": []}}
-
-
-def test_ai_committee_calls_four_agents_and_sanitizes():
-    c, msgs = fake_committee(REPLIES)
-    res = c.analyze(ctx())
-    assert res["mode"] == "ai" and len(msgs.calls) == 4
-    call = msgs.calls[-1]
-    assert call["model"] == "claude-opus-5-5" and call["fallbacks"] == "default"
-    assert call["output_config"]["effort"] == "medium" and call["output_config"]["format"]["type"] == "json_schema"
-    assert "analysts" in json.loads(call["messages"][0]["content"])
-    m = res["manager"]
-    assert m["stop_loss"] < 100            # stop inválido (acima do preço) foi substituído
-    assert m["entry_low"] == 98 and m["entry_high"] == 101
-    assert res["analysts"]["technical"]["score"] == 100
-    assert res["analysts"]["risk"]["max_position_pct"] == 0.2
-    assert c.usage.snapshot("claude-opus-5-5")["calls"] == 4
-
-
-def test_ai_buy_becomes_add_when_held_and_limit_falls_back_to_rules():
-    c, _ = fake_committee(REPLIES)
-    assert c.analyze(ctx(position={"entry": 80}))["manager"]["action"] == "add"
-    c.cfg.ai_daily_call_limit = 0
-    res = c.analyze(ctx())
-    assert res["mode"] == "rules" and "limite" in res["note"]
-
-
-def test_refusal_falls_back_to_rules():
-    c, msgs = fake_committee(REPLIES)
-    orig = msgs.create
-    msgs.create = lambda **kw: SimpleNamespace(**{**vars(orig(**kw)), "stop_reason": "refusal"})
-    res = c.analyze(ctx())
-    assert res["mode"] == "rules" and "recusou" in res["note"]
+def test_negative_news_lowers_score():
+    good = analyze_asset(ctx(news=["Apple beats", "Apple upgrade"]), cfg())["analysts"]["news"]["score"]
+    bad = analyze_asset(ctx(news=["Apple misses", "SEC charges Apple", "Apple downgrade"]), cfg())["analysts"]["news"]["score"]
+    assert good > 0 > bad
 
 
 # ------------------------------------------------------------------- motor
@@ -251,8 +214,8 @@ def test_engine_tick_buys_uptrends_and_alerts_on_holding_stop(tmp_path):  # noqa
     eng = Engine(c, market=FakeMarket())
     eng.tick()
     assert {"AAPL", "XOM", "BTC-USD", "ETH-USD"} <= set(eng.assets)
-    eng.ai_cycle()  # sem chave → regras
-    assert eng.analyses and all(a["mode"] == "rules" for a in eng.analyses.values())
+    eng.analysis_cycle()
+    assert set(eng.analyses) == set(eng.assets)
     eng.tick()
     assert "AAPL" in eng.paper.pos and "XOM" not in eng.paper.pos
     s = eng.snapshot()
@@ -269,11 +232,23 @@ def test_engine_tick_buys_uptrends_and_alerts_on_holding_stop(tmp_path):  # noqa
     assert d["closes"] and d["position"]["source"] == "tua"
 
 
+def test_context_keeps_tiny_prices(tmp_path):
+    m = FakeMarket()
+    m.px["PEPE-USD"] = series(start=0.000004, drift=-0.003)
+    m.binance_top = lambda n, stocks=None: [{"base": "PEPE"}]
+    eng = Engine(cfg(tmp_path, stocks=[], crypto_top_n=1), market=m)
+    eng.tick()
+    ind = eng.build_context("PEPE-USD", [])["indicators"]
+    assert ind["sma50"] > 0 and ind["atr"] > 0
+    eng.analysis_cycle()
+    assert eng.analyses["PEPE-USD"]["manager"]["action"] != "buy"
+
+
 def test_engine_respects_pause_and_crypto_cap(tmp_path):
     c = cfg(tmp_path, stocks=[], crypto_top_n=2, buy_score=60, max_crypto_pct=0.05)
     eng = Engine(c, market=FakeMarket())
     eng.command("pause")
-    eng.tick(); eng.ai_cycle(); eng.tick()
+    eng.tick(); eng.analysis_cycle(); eng.tick()
     assert not eng.paper.pos
     eng.command("resume")
     eng.tick()
@@ -310,6 +285,8 @@ def test_engine_skips_stablecoins_and_limits_buys_per_cycle(tmp_path):
     eng = Engine(c, market=m)
     eng.tick()
     assert "USDX-USD" not in eng.assets and "SOL-USD" in eng.assets
+    assert not eng.paper.pos         # só compra depois da análise completa
+    eng.analysis_cycle(); eng.tick()
     assert len(eng.paper.pos) == 1   # vários candidatos, mas só 1 compra por ciclo
     eng.tick()
     assert len(eng.paper.pos) == 2

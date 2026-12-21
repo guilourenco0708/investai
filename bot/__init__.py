@@ -1,1 +1,1 @@
-"""InvestAI: agentes de IA para ações e cripto."""
+"""InvestAI: sinais de compra e venda para ações e cripto."""

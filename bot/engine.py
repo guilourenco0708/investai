@@ -1,10 +1,10 @@
-"""Motor: dados de mercado → screener → agentes de IA → sinais, alertas e carteira simulada.
+"""Motor: dados de mercado → screener → análise → sinais, alertas e carteira simulada.
 
 Duas threads:
   - preços (a cada POLL_SECONDS): atualiza todos os ativos, pontua-os, verifica as regras de
     venda das tuas posições e da carteira simulada, e executa as compras/vendas simuladas;
-  - IA (a cada AI_REFRESH_MINUTES, ou quando pedes "analisar agora"): o comité de agentes revê
-    as tuas posições e os melhores candidatos do screener.
+  - análise (a cada ANALYSIS_MINUTES, ou quando pedes "analisar agora"): lê as notícias e
+    produz para cada ativo a recomendação, o stop, o alvo e quando vender.
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from . import indicators
-from .agents import Committee, Usage
+from .analysis import analyze_asset
 from .config import Config
 from .market import MarketData, crypto_key, display, is_crypto
 from .notifier import Notifier
@@ -43,20 +43,17 @@ def _today() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
 
-def _f(x, nd=4):
-    return None if x is None else round(float(x), nd)
+def _f(x, sig=6):
+    """Arredonda a algarismos significativos (casas decimais fixas apagavam moedas de preço minúsculo)."""
+    return None if x is None else float(f"{float(x):.{sig}g}")
 
 
 class Engine:
-    def __init__(self, cfg: Config, market: MarketData | None = None, committee: Committee | None = None,
-                 notifier: Notifier | None = None):
+    def __init__(self, cfg: Config, market: MarketData | None = None, notifier: Notifier | None = None):
         self.cfg = cfg
         os.makedirs(cfg.data_dir, exist_ok=True)
         p = lambda name: os.path.join(cfg.data_dir, name)  # noqa: E731
         self.market = market or MarketData(cfg.binance_base)
-        self.usage = Usage()
-        self.committee = committee or Committee(cfg, self.usage)
-        self.usage = self.committee.usage
         self.notifier = notifier or Notifier(cfg.telegram_token, cfg.telegram_chat_id)
         self.paper = PaperPortfolio(cfg, p("paper.json"))
         self.holdings = Holdings(p("holdings.json"))
@@ -80,11 +77,11 @@ class Engine:
         self.day_start_equity: float | None = None
         self.last_tick = 0.0
         self.last_error = ""
-        self.last_ai_cycle = 0.0
-        self.ai_running = False
-        self.ai_current = ""
-        self.ai_queue: deque = deque()
-        self._ai_wake = threading.Event()
+        self.last_cycle = 0.0
+        self.running = False
+        self.current = ""
+        self.queue: deque = deque()
+        self._wake = threading.Event()
         self._stop = threading.Event()
         self._paths = {"analyses": p("analyses.json"), "history": p("history.json")}
         self._load()
@@ -103,7 +100,7 @@ class Engine:
             self.equity_history.extend(h.get("equity", []))
             self.trades.extend(h.get("trades", []))
             self.sent = h.get("sent", {})
-            self.last_ai_cycle = h.get("last_ai_cycle", 0.0)
+            self.last_cycle = h.get("last_cycle", 0.0)
         except (OSError, ValueError):
             pass
 
@@ -117,7 +114,7 @@ class Engine:
         with self.lock:
             dump(self._paths["analyses"], self.analyses)
             dump(self._paths["history"], {"equity": list(self.equity_history), "trades": list(self.trades),
-                                          "sent": self.sent, "last_ai_cycle": self.last_ai_cycle})
+                                          "sent": self.sent, "last_cycle": self.last_cycle})
             self.paper.save()
             self.holdings.save()
 
@@ -236,13 +233,13 @@ class Engine:
             action = "add"
         stop, target = (m["stop_loss"], m["take_profit"]) if m else stop_and_target(a["price"], a["ind"], self.cfg)
         return {"final": fs, "action": action, "confidence": conf, "stop": stop, "target": target,
-                "ai_mode": (an or {}).get("mode"), "analyzed_at": (an or {}).get("t")}
+                "analyzed_at": (an or {}).get("t")}
 
     def held_keys(self) -> set[str]:
         return self.holdings.keys() | set(self.paper.pos)
 
     def position_for(self, key: str) -> dict | None:
-        """A posição que os agentes devem considerar: a tua real tem prioridade sobre a simulada."""
+        """A posição a considerar na análise: a tua real tem prioridade sobre a simulada."""
         px = self.assets.get(key, {}).get("price")
         for h in self.holdings.items:
             if h["key"] == key:
@@ -268,7 +265,7 @@ class Engine:
         self.news[key] = (_now(), items)
         return items
 
-    def build_context(self, key: str) -> dict:
+    def build_context(self, key: str, news_items: list | None = None) -> dict:
         with self.lock:
             a = dict(self.assets[key])
             closes = [c["c"] for c in self.candles.get(key, [])]
@@ -276,55 +273,29 @@ class Engine:
                            "above_sma200": bool(v["ind"]["sma200"] and v["price"] > v["ind"]["sma200"]),
                            "quant_score": v["quant"]} for k, v in self.context.items()}
         step = 7 if a["kind"] == "crypto" else 5
-        weekly = [_f(x, 6) for x in closes[::-1][::step][:26][::-1]]
-        ind = {k: (_f(v, 4) if isinstance(v, float) else v) for k, v in a["ind"].items()}
+        weekly = [_f(x) for x in closes[::-1][::step][:26][::-1]]
+        ind = {k: (_f(v) if isinstance(v, float) else v) for k, v in a["ind"].items()}
         news = [{"title": n["title"], "date": datetime.fromtimestamp(n["t"], timezone.utc).strftime("%Y-%m-%d")
-                 if n.get("t") else None} for n in self.get_news(key)]
+                 if n.get("t") else None} for n in (self.get_news(key) if news_items is None else news_items)]
         return {"key": key, "name": a["name"], "kind": a["kind"], "date": _today(), "price": a["price"],
                 "indicators": ind, "quant_score": a["quant"], "reasons": a["reasons"],
                 "weekly_closes_usd": weekly, "news": news, "position": self.position_for(key),
                 "market_context": {"SPY (S&P 500)": ctx_mkt.get("SPY"), "BTC": ctx_mkt.get("BTC-USD")}}
 
-    def _needs_ai(self, key: str, held: bool) -> bool:
-        an = self.analyses.get(key)
-        if not an:
-            return True
-        age_h = (_now() - an.get("t", 0)) / 3600
-        reuse = self.cfg.ai_reuse_hours / (2 if held else 1)
-        px, old = self.assets[key]["price"], an.get("price") or 0
-        moved = old and abs(px / old - 1) >= self.cfg.ai_reuse_move_pct
-        return age_h >= reuse or bool(moved)
-
-    def ai_candidates(self) -> list[str]:
+    def analyze(self, key: str, news: list | None = None) -> dict:
+        ctx = self.build_context(key, news)
+        res = analyze_asset(ctx, self.cfg)
         with self.lock:
-            held = [k for k in self.held_keys() if k in self.assets]
-            ranked = sorted((a for k, a in self.assets.items() if k not in held),
-                            key=lambda a: -a["quant"])
-        picks = [k for k in held if self._needs_ai(k, True)]
-        n = 0
-        for a in ranked:
-            if n >= self.cfg.ai_max_assets or a["quant"] < 55:
-                break
-            if self._needs_ai(a["key"], False):
-                picks.append(a["key"])
-                n += 1
-        return picks
-
-    def analyze(self, key: str) -> dict:
-        ctx = self.build_context(key)
-        with self.lock:
-            self.ai_current = key
-        res = self.committee.analyze(ctx)
-        with self.lock:
+            prev = (self.analyses.get(key) or {}).get("manager", {}).get("action")
             self.analyses[key] = res
-            self.ai_current = ""
         m = res["manager"]
         held = key in self.held_keys()
         rec = self.recommendation(key, held)
         sym = display(key)
-        self.event("ai", f"{sym}: {ACTION_PT[m['action']]} ({m['confidence']:.0%}). {m.get('thesis', '')[:160]}", key)
+        if m["action"] != prev and (prev or m["action"] in ("buy", "trim", "sell")):
+            self.event("analysis", f"{sym}: {ACTION_PT[m['action']]} ({m['confidence']:.0%}). {m.get('thesis', '')[:160]}", key)
         if (not held and m["action"] == "buy" and rec["final"] >= self.cfg.buy_score
-                and m["confidence"] >= self.cfg.min_ai_confidence):
+                and m["confidence"] >= self.cfg.min_confidence):
             self.notify_once(f"buy:{key}", (
                 f"🟢 Oportunidade: COMPRAR {sym} a {ctx['price']:.4g} USD\n"
                 f"Pontuação {rec['final']:.0f}/100 · confiança {m['confidence']:.0%}\n"
@@ -332,28 +303,34 @@ class Engine:
                 f"{m.get('thesis', '')}\nQuando vender: {m.get('sell_when', '')}"))
         return res
 
-    def ai_cycle(self) -> None:
-        keys = list(dict.fromkeys(list(self.ai_queue) + self.ai_candidates()))
-        self.ai_queue.clear()
-        if not keys:
-            return
+    def analysis_cycle(self) -> None:
+        """Analisa todos os ativos (os pedidos manuais e as tuas posições primeiro)."""
         with self.lock:
-            self.ai_running = True
-        self.event("info", f"Agentes a analisar {len(keys)} ativo(s): {', '.join(display(k) for k in keys)}")
+            held = [k for k in self.held_keys() if k in self.assets]
+            keys = list(dict.fromkeys([k for k in self.queue if k in self.assets] + held + list(self.assets)))
+            self.queue.clear()
+            self.running = True
+        if not keys:
+            with self.lock:
+                self.running = False
+            return
         try:
+            with ThreadPoolExecutor(max_workers=6) as ex:   # notícias em paralelo (cache de 2 h)
+                news = dict(zip(keys, ex.map(self.get_news, keys)))
             for k in keys:
                 if self._stop.is_set():
                     break
-                if k not in self.assets:
-                    continue
+                with self.lock:
+                    self.current = k
                 try:
-                    self.analyze(k)
+                    self.analyze(k, news.get(k, []))
                 except Exception as e:  # noqa: BLE001
                     self.event("error", f"Análise de {display(k)} falhou: {e}", k)
         finally:
             with self.lock:
-                self.ai_running = False
-                self.last_ai_cycle = _now()
+                self.running = False
+                self.current = ""
+                self.last_cycle = _now()
             self._save()
 
     # ------------------------------------------------------------ posições
@@ -427,8 +404,8 @@ class Engine:
             an = self.analysis(key)
             if rec["action"] != "buy" or rec["final"] < cfg.buy_score:
                 continue
-            if cfg.ai_enabled and (not an or an.get("mode") != "ai" or rec["confidence"] < cfg.min_ai_confidence):
-                continue  # com IA ativa, só compra o que os agentes aprovaram
+            if not an or rec["confidence"] < cfg.min_confidence:
+                continue  # só compra o que já passou pela análise completa
             if not is_crypto(key) and not a["market_open"]:
                 continue
             cands.append((rec["final"], key, rec, an))
@@ -484,9 +461,8 @@ class Engine:
 
     # ------------------------------------------------------------------- loops
     def run_forever(self) -> None:
-        mode = "IA: " + self.cfg.ai_model if self.cfg.ai_enabled else "regras (sem ANTHROPIC_API_KEY)"
-        self.event("info", f"Bot iniciado em modo {self.cfg.mode.upper()} · {mode}.")
-        threading.Thread(target=self._ai_loop, name="ai", daemon=True).start()
+        self.event("info", f"Bot iniciado em modo {self.cfg.mode.upper()}.")
+        threading.Thread(target=self._analysis_loop, name="analysis", daemon=True).start()
         while not self._stop.is_set():
             started = _now()
             try:
@@ -496,27 +472,27 @@ class Engine:
                     self.last_error = str(e)
                 self.event("error", f"Erro no ciclo: {e}")
                 log.exception("tick")
-            if not self.last_ai_cycle:
-                self._ai_wake.set()  # primeira ronda de análise logo após os primeiros dados
+            if not self.last_cycle:
+                self._wake.set()  # primeira ronda de análise logo após os primeiros dados
             self._stop.wait(max(5.0, self.cfg.poll_seconds - (_now() - started)))
 
-    def _ai_loop(self) -> None:
+    def _analysis_loop(self) -> None:
         while not self._stop.is_set():
-            self._ai_wake.wait(60)
-            self._ai_wake.clear()
+            self._wake.wait(60)
+            self._wake.clear()
             if self._stop.is_set():
                 break
-            due = _now() - self.last_ai_cycle >= self.cfg.ai_refresh_minutes * 60
-            if self.assets and (due or self.ai_queue) and not self.paused:
+            due = _now() - self.last_cycle >= self.cfg.analysis_minutes * 60
+            if self.assets and (due or self.queue) and not self.paused:
                 try:
-                    self.ai_cycle()
+                    self.analysis_cycle()
                 except Exception as e:  # noqa: BLE001
-                    self.event("error", f"Erro no ciclo de IA: {e}")
-                    log.exception("ai_cycle")
+                    self.event("error", f"Erro no ciclo de análise: {e}")
+                    log.exception("analysis_cycle")
 
     def stop(self) -> None:
         self._stop.set()
-        self._ai_wake.set()
+        self._wake.set()
 
     # ----------------------------------------------------------------- comandos
     def command(self, action: str, key: str | None = None) -> str:
@@ -530,12 +506,12 @@ class Engine:
             if key:
                 if key not in self.assets:
                     raise ValueError("ativo desconhecido ou ainda sem dados")
-                self.ai_queue.appendleft(key)
+                self.queue.appendleft(key)
                 self.event("info", f"Análise de {display(key)} pedida.", key)
             else:
-                self.last_ai_cycle = 0.0
+                self.last_cycle = 0.0
                 self.event("info", "Nova ronda de análise pedida.")
-            self._ai_wake.set()
+            self._wake.set()
         elif action == "close_all":
             prices = self.prices()
             with self.lock:
@@ -566,9 +542,9 @@ class Engine:
         with self.lock:
             h = self.holdings.add(key, qty, entry, stop, target, note)
         self._ensure_in_universe(key)
-        self.ai_queue.append(key)
-        self.event("info", f"Posição registada: {qty:g} {display(key)} a {entry:.4g} USD. Os agentes vão analisá-la.", key)
-        self._ai_wake.set()
+        self.queue.append(key)
+        self.event("info", f"Posição registada: {qty:g} {display(key)} a {entry:.4g} USD. Vou analisá-la já.", key)
+        self._wake.set()
         return h
 
     def remove_holding(self, hid: str) -> bool:
@@ -617,15 +593,14 @@ class Engine:
                 holdings.append(row)
             buys = [r for r in rows if not r["held"] and r["action"] == "buy" and r["final"] >= self.cfg.buy_score]
             sells = [r for r in rows if r["held"] and r["action"] in ("sell", "trim")]
-            nxt = self.last_ai_cycle + self.cfg.ai_refresh_minutes * 60 if self.last_ai_cycle else None
+            nxt = self.last_cycle + self.cfg.analysis_minutes * 60 if self.last_cycle else None
             return {
                 "mode": self.cfg.mode, "status": "paused" if self.paused else "running",
                 "last_tick": self.last_tick, "last_error": self.last_error, "eurusd": self.eurusd,
-                "ai": {"enabled": self.cfg.ai_enabled, "model": self.cfg.ai_model if self.cfg.ai_enabled else "regras",
-                       "running": self.ai_running, "current": display(self.ai_current) if self.ai_current else "",
-                       "last_cycle": self.last_ai_cycle, "next_cycle": nxt, "queue": [display(k) for k in self.ai_queue],
-                       "usage": self.usage.snapshot(self.cfg.ai_model), "daily_limit": self.cfg.ai_daily_call_limit,
-                       "analyzed": sum(1 for k in self.assets if self.analysis(k))},
+                "analysis": {"running": self.running, "current": display(self.current) if self.current else "",
+                             "last_cycle": self.last_cycle, "next_cycle": nxt,
+                             "analyzed": sum(1 for k in self.assets if self.analysis(k)), "total": len(self.assets),
+                             "buys": len(buys), "sells": len(sells)},
                 "market": {k: {"price": v["price"], "ret_1d": v["ind"]["ret_1d"], "ret_1m": v["ind"]["ret_1m"],
                                "quant": v["quant"]} for k, v in self.context.items()},
                 "portfolio": {"equity": equity, "cash": self.paper.cash, "start": self.paper.start_equity,
@@ -641,8 +616,8 @@ class Engine:
                 "events": list(self.events)[:80],
                 "trades": list(self.trades)[:100],
                 "equity_history": list(self.equity_history),
-                "settings": {"buy_score": self.cfg.buy_score, "min_ai_confidence": self.cfg.min_ai_confidence,
-                             "poll_seconds": self.cfg.poll_seconds, "ai_refresh_minutes": self.cfg.ai_refresh_minutes,
+                "settings": {"buy_score": self.cfg.buy_score, "min_confidence": self.cfg.min_confidence,
+                             "poll_seconds": self.cfg.poll_seconds, "analysis_minutes": self.cfg.analysis_minutes,
                              "max_positions": self.cfg.max_positions, "max_position_pct": self.cfg.max_position_pct,
                              "telegram": self.notifier.enabled},
             }

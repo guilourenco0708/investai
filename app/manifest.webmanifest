@@ -1,7 +1,7 @@
 {
   "name": "InvestAI — ações e cripto",
   "short_name": "InvestAI",
-  "description": "Agentes de IA que analisam ações e criptomoedas e dizem quando comprar e vender.",
+  "description": "Sinais de compra e venda para ações e criptomoedas, com alertas de quando vender.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

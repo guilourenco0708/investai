@@ -57,25 +57,15 @@ class Config:
 
     # --- Ciclos ---
     poll_seconds: int = 300             # preços, indicadores e regras de venda
-    ai_refresh_minutes: int = 240       # de quanto em quanto tempo os agentes reveem o mercado
-    ai_max_assets: int = 6              # candidatos novos por ciclo de IA (as tuas posições entram sempre)
-    ai_reuse_hours: float = 12          # não volta a analisar um ativo antes disto, salvo movimento forte
-    ai_reuse_move_pct: float = 0.05     # ... ou se o preço mexer mais do que isto desde a última análise
-    ai_daily_call_limit: int = 200      # teto de chamadas à API por dia (controlo de custos)
-
-    # --- IA (Claude) ---
-    anthropic_api_key: str = ""
-    ai_model: str = "claude-opus-5-5"
-    ai_effort_analysts: str = "low"     # técnico, notícias e risco
-    ai_effort_manager: str = "medium"   # gestor que decide
+    analysis_minutes: int = 30          # análise completa (com notícias) de todos os ativos
 
     # --- Estratégia ---
     buy_score: float = 65               # pontuação final mínima para comprar
-    min_ai_confidence: float = 0.6
+    min_confidence: float = 0.5         # confiança mínima para alertas de compra e venda da análise
     exit_score: float = 35              # abaixo disto com tendência partida = vender
     atr_stop_mult: float = 2.5
     atr_trail_mult: float = 3.0
-    reward_risk: float = 2.0            # alvo = entrada + risco × isto (se a IA não der alvo)
+    reward_risk: float = 2.0            # alvo = entrada + risco × isto
 
     # --- Carteira simulada ---
     paper_start_equity: float = 10_000
@@ -98,10 +88,6 @@ class Config:
     dashboard_token: str = ""
     data_dir: str = "data"
 
-    @property
-    def ai_enabled(self) -> bool:
-        return bool(self.anthropic_api_key)
-
     @classmethod
     def from_env(cls) -> "Config":
         c = cls(
@@ -114,17 +100,9 @@ class Config:
             blocklist=_list("BLOCKLIST"),
             binance_base=_env("BINANCE_BASE", "https://data-api.binance.vision"),
             poll_seconds=_int("POLL_SECONDS", 300),
-            ai_refresh_minutes=_int("AI_REFRESH_MINUTES", 240),
-            ai_max_assets=_int("AI_MAX_ASSETS", 6),
-            ai_reuse_hours=_float("AI_REUSE_HOURS", 12),
-            ai_reuse_move_pct=_float("AI_REUSE_MOVE_PCT", 0.05),
-            ai_daily_call_limit=_int("AI_DAILY_CALL_LIMIT", 200),
-            anthropic_api_key=_env("ANTHROPIC_API_KEY", ""),
-            ai_model=_env("AI_MODEL", "claude-opus-5-5"),
-            ai_effort_analysts=_env("AI_EFFORT_ANALYSTS", "low"),
-            ai_effort_manager=_env("AI_EFFORT_MANAGER", "medium"),
+            analysis_minutes=_int("ANALYSIS_MINUTES", 30),
             buy_score=_float("BUY_SCORE", 65),
-            min_ai_confidence=_float("MIN_AI_CONFIDENCE", 0.6),
+            min_confidence=_float("MIN_CONFIDENCE", 0.5),
             exit_score=_float("EXIT_SCORE", 35),
             atr_stop_mult=_float("ATR_STOP_MULT", 2.5),
             atr_trail_mult=_float("ATR_TRAIL_MULT", 3.0),
@@ -157,6 +135,5 @@ class Config:
             raise ValueError("MAX_CRYPTO_PCT tem de estar entre 0 e 1")
         if self.poll_seconds < 30:
             raise ValueError("POLL_SECONDS mínimo é 30 (para não seres bloqueado pelas APIs)")
-        for name in ("ai_effort_analysts", "ai_effort_manager"):
-            if getattr(self, name) not in ("low", "medium", "high", "xhigh", "max"):
-                raise ValueError(f"{name.upper()} tem de ser low, medium, high, xhigh ou max")
+        if self.analysis_minutes < 5:
+            raise ValueError("ANALYSIS_MINUTES mínimo é 5")

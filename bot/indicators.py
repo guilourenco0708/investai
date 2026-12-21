@@ -83,7 +83,7 @@ def volatility(xs: list[float], days: int = 30, periods_per_year: int = 252) -> 
 
 
 def compute(candles: list[dict], price: float | None = None, kind: str = "stock") -> dict:
-    """Todos os indicadores usados pelo screener e pelos agentes."""
+    """Todos os indicadores usados pelo screener e pela análise."""
     closes = [c["c"] for c in candles]
     if price:
         closes = closes[:-1] + [price] if closes else [price]

@@ -1,6 +1,6 @@
 /* Service worker: guarda a "casca" da app para abrir depressa e sem rede.
    Os dados (/api) vêm sempre da rede: nunca mostram números antigos como se fossem atuais. */
-const CACHE = "investai-v1";
+const CACHE = "investai-v2";
 const SHELL = ["./", "index.html", "style.css", "app.js", "manifest.webmanifest", "icons/icon.svg", "icons/icon-192.png"];
 
 self.addEventListener("install", (e) => {

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>InvestAI</title>
-  <meta name="description" content="Agentes de IA que analisam ações e criptomoedas e dizem quando comprar e quando vender.">
+  <meta name="description" content="Sinais de compra e venda para ações e criptomoedas, com alertas de quando vender.">
   <meta name="theme-color" content="#070a14">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
@@ -23,7 +23,7 @@
       <div class="logo" aria-hidden="true"></div>
       <div>
         <div class="brand-name">InvestAI</div>
-        <div class="brand-sub" id="brandSub">Agentes de IA · ações e cripto</div>
+        <div class="brand-sub" id="brandSub">Ações e cripto</div>
       </div>
     </div>
     <span class="pill status" id="statusPill"><i class="dot"></i><span>A ligar…</span></span>
@@ -59,10 +59,10 @@
 
       <div class="grid2">
         <div class="glass card">
-          <div class="label">Agentes de IA</div>
-          <div class="ai-model" id="aiModel">—</div>
-          <div class="muted small" id="aiStatus">—</div>
-          <div class="ai-stats" id="aiStats"></div>
+          <div class="label">Análise do mercado</div>
+          <div class="ai-model" id="anTitle">—</div>
+          <div class="muted small" id="anStatus">—</div>
+          <div class="ai-stats" id="anStats"></div>
           <button class="btn primary wide" id="analyzeBtn">
             <svg viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg>
             Analisar agora
@@ -78,7 +78,7 @@
     <!-- ============================== SINAIS -->
     <section class="view" data-view="signals" hidden>
       <div class="section-head outside">
-        <div><h2>Sinais</h2><p class="muted small" id="signalsSub">Pontuação = 50% screener + 50% agentes de IA</p></div>
+        <div><h2>Sinais</h2><p class="muted small" id="signalsSub">Pontuação = 50% técnica + 50% análise (notícias e risco)</p></div>
       </div>
       <div class="filters">
         <div class="seg" id="kindSeg"><button data-k="all" class="on">Tudo</button><button data-k="stock">Ações</button><button data-k="crypto">Cripto</button></div>
@@ -94,7 +94,7 @@
 
       <div id="pfMine">
         <div class="section-head outside">
-          <div><h2>As minhas posições</h2><p class="muted small">Regista o que tens na corretora. Os agentes dizem-te quando vender.</p></div>
+          <div><h2>As minhas posições</h2><p class="muted small">Regista o que tens na corretora. A app diz-te quando vender.</p></div>
           <button class="btn primary" id="addHoldingBtn"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Adicionar</button>
         </div>
         <div id="holdingsList" class="stack"></div>
@@ -111,11 +111,11 @@
 
     <!-- ============================== ATIVIDADE -->
     <section class="view" data-view="activity" hidden>
-      <div class="section-head outside"><h2>Atividade</h2><p class="muted small">Decisões dos agentes, alertas e ordens</p></div>
+      <div class="section-head outside"><h2>Atividade</h2><p class="muted small">Mudanças de recomendação, alertas e ordens</p></div>
       <ul class="glass card feed" id="eventsList"></ul>
     </section>
 
-    <p class="foot muted small">Não é aconselhamento financeiro. Os agentes podem errar e o desempenho passado não garante resultados futuros. Decide sempre tu e investe só o que podes perder.</p>
+    <p class="foot muted small">Não é aconselhamento financeiro. Os sinais são automáticos e podem errar; o desempenho passado não garante resultados futuros. Decide sempre tu e investe só o que podes perder.</p>
   </main>
 
   <nav class="tabbar glass" aria-label="Navegação">
@@ -146,8 +146,8 @@
         <label>Preço de compra (USD)<input name="entry" required type="number" step="any" min="0" inputmode="decimal"></label>
       </div>
       <div class="row2">
-        <label>Stop (opcional)<input name="stop" type="number" step="any" min="0" inputmode="decimal" placeholder="os agentes sugerem"></label>
-        <label>Alvo (opcional)<input name="target" type="number" step="any" min="0" inputmode="decimal" placeholder="os agentes sugerem"></label>
+        <label>Stop (opcional)<input name="stop" type="number" step="any" min="0" inputmode="decimal" placeholder="a app sugere"></label>
+        <label>Alvo (opcional)<input name="target" type="number" step="any" min="0" inputmode="decimal" placeholder="a app sugere"></label>
       </div>
       <label>Nota<input name="note" maxlength="200" placeholder="ex.: comprei na Degiro"></label>
       <div class="modal-actions">
