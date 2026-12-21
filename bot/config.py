@@ -13,7 +13,9 @@ except ImportError:  # python-dotenv é opcional nos testes
 
 
 def _env(name: str, default: str) -> str:
-    return os.getenv(name, default).strip()
+    """Variável vazia conta como não definida (o GitHub Actions passa "" quando não existe)."""
+    v = os.getenv(name)
+    return (v if v and v.strip() else default).strip()
 
 
 def _float(name: str, default: float) -> float:

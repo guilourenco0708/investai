@@ -6,11 +6,6 @@
   <title>InvestAI</title>
   <meta name="description" content="Sinais de compra e venda para ações e criptomoedas, com alertas de quando vender.">
   <meta name="theme-color" content="#070a14">
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="InvestAI">
-  <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="stylesheet" href="style.css">
@@ -51,7 +46,7 @@
         <div class="chart" id="equityChart"></div>
       </div>
 
-      <div class="section-head outside"><h2>Vender agora</h2><span class="muted small" id="alertCount"></span></div>
+      <div class="section-head outside" id="alertsHead"><h2>Vender agora</h2><span class="muted small" id="alertCount"></span></div>
       <div class="glass card list" id="alertsList"></div>
 
       <div class="section-head outside"><h2>Melhores para comprar</h2><button class="link" data-goto="signals" data-filter="buy">Ver todos</button></div>
@@ -65,7 +60,7 @@
           <div class="ai-stats" id="anStats"></div>
           <button class="btn primary wide" id="analyzeBtn">
             <svg viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg>
-            Analisar agora
+            <span id="analyzeLabel">Analisar agora</span>
           </button>
         </div>
         <div class="glass card">
@@ -94,7 +89,7 @@
 
       <div id="pfMine">
         <div class="section-head outside">
-          <div><h2>As minhas posições</h2><p class="muted small">Regista o que tens na corretora. A app diz-te quando vender.</p></div>
+          <div><h2>As minhas posições</h2><p class="muted small">Regista o que tens na corretora. O site diz-te quando vender.</p></div>
           <button class="btn primary" id="addHoldingBtn"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Adicionar</button>
         </div>
         <div id="holdingsList" class="stack"></div>
@@ -138,7 +133,7 @@
   <div class="modal-bg" id="holdingModal" hidden>
     <form class="modal glass" id="holdingForm">
       <h3>Adicionar posição</h3>
-      <p class="muted small">O que compraste na tua corretora ou exchange. Os preços são em USD.</p>
+      <p class="muted small">O que compraste na tua corretora ou exchange. Os preços estão na moeda escolhida nas definições.</p>
       <div class="seg full" id="hKindSeg"><button type="button" data-k="stock" class="on">Ação</button><button type="button" data-k="crypto">Cripto</button></div>
       <label>Símbolo<input name="symbol" required maxlength="24" placeholder="AAPL, EURONEXT:EDP, BTC…" autocapitalize="characters"></label>
       <div class="row2">
@@ -146,8 +141,8 @@
         <label>Preço de compra (USD)<input name="entry" required type="number" step="any" min="0" inputmode="decimal"></label>
       </div>
       <div class="row2">
-        <label>Stop (opcional)<input name="stop" type="number" step="any" min="0" inputmode="decimal" placeholder="a app sugere"></label>
-        <label>Alvo (opcional)<input name="target" type="number" step="any" min="0" inputmode="decimal" placeholder="a app sugere"></label>
+        <label>Stop (opcional)<input name="stop" type="number" step="any" min="0" inputmode="decimal" placeholder="o site sugere"></label>
+        <label>Alvo (opcional)<input name="target" type="number" step="any" min="0" inputmode="decimal" placeholder="o site sugere"></label>
       </div>
       <label>Nota<input name="note" maxlength="200" placeholder="ex.: comprei na Degiro"></label>
       <div class="modal-actions">
@@ -162,9 +157,13 @@
       <h3>Definições</h3>
       <label>Moeda de apresentação</label>
       <div class="seg full" id="curSeg"><button data-c="USD">USD</button><button data-c="EUR">EUR</button></div>
-      <label>Token de acesso<input id="tokenInput" type="password" autocomplete="off" placeholder="DASHBOARD_TOKEN do .env"></label>
+      <label id="tokenRow">Token de acesso<input id="tokenInput" type="password" autocomplete="off" placeholder="DASHBOARD_TOKEN do .env"></label>
       <div class="settings-info muted small" id="settingsInfo"></div>
-      <div class="danger-zone">
+      <div class="danger-zone" id="backupRow" hidden>
+        <button class="btn" id="exportBtn">Exportar posições</button>
+        <label class="btn file-btn">Importar posições<input type="file" id="importFile" accept="application/json,.json" hidden></label>
+      </div>
+      <div class="danger-zone" id="dangerZone">
         <button class="btn" data-cmd="pause" id="pauseBtn">Pausar</button>
         <button class="btn danger" data-cmd="close_all">Fechar simulada</button>
         <button class="btn danger" data-cmd="reset_paper">Reiniciar simulada</button>

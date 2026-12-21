@@ -1,4 +1,4 @@
-"""API + app (PWA) com FastAPI. O motor corre em threads em background."""
+"""API + site com FastAPI (modo servidor). O motor corre em threads em background."""
 from __future__ import annotations
 
 import hmac
@@ -90,7 +90,7 @@ def create_app(cfg: Config, engine: Engine | None = None, start: bool = True) ->
 
     @app.get("/sw.js")
     def sw():
-        # o service worker tem de ser servido da raiz para controlar a app toda
+        # só apaga o service worker antigo (quando isto era uma app instalável)
         return FileResponse(os.path.join(APP_DIR, "sw.js"), media_type="application/javascript",
                             headers={"Cache-Control": "no-cache"})
 

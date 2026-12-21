@@ -13,10 +13,13 @@ class Notifier:
     def __init__(self, token: str = "", chat_id: str = ""):
         self.token, self.chat_id = token, chat_id
         self.enabled = bool(token and chat_id)
+        self.sync = False   # True no modo site: envia antes de o processo terminar
 
     def send(self, text: str) -> None:
         log.info("ALERTA: %s", text.replace("\n", " | "))
-        if self.enabled:
+        if self.enabled and self.sync:
+            self._post(text)
+        elif self.enabled:
             threading.Thread(target=self._post, args=(text,), daemon=True).start()
 
     def _post(self, text: str) -> None:

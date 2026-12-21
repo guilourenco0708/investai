@@ -1,0 +1,91 @@
+# Site no GitHub Pages: a cada 30 min corre uma ronda completa de análise e publica o site.
+# O estado (carteira simulada, análises, histórico) fica guardado no ramo "data".
+#
+# Ativar uma vez: Settings → Pages → Build and deployment → Source: "GitHub Actions".
+# Opcional (Settings → Secrets and variables → Actions):
+#   Secrets:   TELEGRAM_TOKEN, TELEGRAM_CHAT_ID  (alertas no Telegram)
+#   Variables: STOCKS, STOCKS_TOP_N, CRYPTO_TOP_N, CRYPTO_EXTRA, BLOCKLIST, MODE, BUY_SCORE, ...
+name: Site
+
+on:
+  schedule:
+    - cron: "7,37 * * * *"     # a cada 30 min (o GitHub pode atrasar alguns minutos)
+  workflow_dispatch:            # botão "Run workflow" para correr já
+  push:
+    branches: [main]
+    paths: ["app/**", "bot/**", "requirements.txt", ".github/workflows/site.yml"]
+
+permissions:
+  contents: write               # guardar o estado no ramo "data"
+  pages: write
+  id-token: write
+
+concurrency:
+  group: site
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Estado anterior (ramo data)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git ls-remote --exit-code --heads "$url" data >/dev/null; then
+            git clone --quiet --depth 1 --branch data "$url" state
+          else
+            mkdir state && git -C state init --quiet -b data && git -C state remote add origin "$url"
+          fi
+
+      - name: Análise e exportação
+        env:
+          DATA_DIR: state
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          MODE: ${{ vars.MODE }}
+          STOCKS: ${{ vars.STOCKS }}
+          STOCKS_TOP_N: ${{ vars.STOCKS_TOP_N }}
+          CRYPTO_TOP_N: ${{ vars.CRYPTO_TOP_N }}
+          CRYPTO_EXTRA: ${{ vars.CRYPTO_EXTRA }}
+          BLOCKLIST: ${{ vars.BLOCKLIST }}
+          BUY_SCORE: ${{ vars.BUY_SCORE }}
+          MIN_CONFIDENCE: ${{ vars.MIN_CONFIDENCE }}
+          PAPER_START_EQUITY: ${{ vars.PAPER_START_EQUITY }}
+          MAX_POSITIONS: ${{ vars.MAX_POSITIONS }}
+        run: |
+          mkdir -p _site
+          cp -r app/. _site/
+          python -m bot --once --out _site/data --interval 30
+
+      - name: Guardar estado
+        run: |
+          cd state
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # um só commit (sem histórico) para o repositório não crescer a cada 30 min
+          git checkout --quiet --orphan snapshot
+          git add -A
+          git commit --quiet -m "Estado $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push --quiet --force origin snapshot:data
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deploy
+        uses: actions/deploy-pages@v4

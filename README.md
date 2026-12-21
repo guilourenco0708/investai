@@ -6,11 +6,11 @@ Cópia do [HyperCopy](https://github.com/guilourenco0708/hypercopy), mas em vez 
 - **o que vender**: alertas quando uma posição tua bate no stop, no alvo, parte a tendência ou a análise muda;
 - **quando vender**: para cada ativo, condições concretas ("vende tudo se fechar abaixo de 182 USD", "ao chegar a 240 vende metade").
 
-Tudo numa **app para o telemóvel** (PWA: instala-se no ecrã inicial como uma app normal) e, se quiseres, com **alertas no Telegram**.
+Tudo num **site** que abres no PC ou no telemóvel, publicado de graça no **GitHub Pages** e atualizado sozinho pelo **GitHub Actions** a cada 30 minutos, sem precisares de ter o computador ligado. Se quiseres, também tens **alertas no Telegram**.
 
 **É grátis**: não usa nenhuma API paga. As ações são analisadas com dados da **TradingView** e as criptomoedas com a **Binance**, sem conta nem chave.
 
-> ⚠️ **Não é aconselhamento financeiro.** Os sinais são automáticos, por regras, e podem errar; o desempenho passado não garante resultados futuros. A app **não executa ordens reais**: tu decides e compras/vendes na tua corretora. Começa por ver como a carteira simulada se porta durante umas semanas.
+> ⚠️ **Não é aconselhamento financeiro.** Os sinais são automáticos, por regras, e podem errar; o desempenho passado não garante resultados futuros. O site **não executa ordens reais**: tu decides e compras/vendes na tua corretora. Começa por ver como a carteira simulada se porta durante umas semanas.
 
 ## Como funciona
 
@@ -42,7 +42,27 @@ Tudo numa **app para o telemóvel** (PWA: instala-se no ecrã inicial como uma a
 
 Para não haver lixo nas recomendações de cripto, o bot ignora stablecoins, tokens alavancados, ações tokenizadas da Binance (`NVDAB`…) e moedas com menos de 120 dias de histórico.
 
-## Começar
+## O site (GitHub Pages)
+
+O repositório já traz tudo (`.github/workflows/site.yml`). Só tens de o ligar **uma vez**:
+
+1. No GitHub, abre o repositório → **Settings → Pages** → em *Build and deployment*, *Source*, escolhe **GitHub Actions**.
+2. Vai a **Actions → Site → Run workflow** (ou espera pela próxima meia hora).
+3. Ao fim de ~3 minutos o site fica em **https://guilourenco0708.github.io/investai/**.
+
+A partir daí o GitHub corre a análise sozinho a cada 30 minutos (às :07 e :37; às vezes atrasa uns minutos). A carteira simulada, as análises e o histórico ficam guardados no ramo `data` do repositório (sempre com um só commit, para não crescer).
+
+**Configurar sem mexer no código** (*Settings → Secrets and variables → Actions*):
+- *Secrets*: `TELEGRAM_TOKEN` e `TELEGRAM_CHAT_ID` para os alertas no Telegram.
+- *Variables* (opcionais): `STOCKS`, `STOCKS_TOP_N`, `CRYPTO_TOP_N`, `CRYPTO_EXTRA`, `BLOCKLIST`, `MODE`, `BUY_SCORE`, `MIN_CONFIDENCE`, `PAPER_START_EQUITY`, `MAX_POSITIONS` (mesmo significado que no `.env.example`).
+
+**Notas importantes**
+- O repositório é público, por isso **o site também é**: qualquer pessoa com o endereço vê os sinais e a carteira simulada. **As tuas posições reais não vão para o site**: ficam guardadas só no teu browser. Para as passares do PC para o telemóvel usa ⚙️ **Exportar posições / Importar posições**.
+- Os alertas de venda das tuas posições aparecem no site (são calculados no browser), mas **não vão para o Telegram**, porque o GitHub não as conhece. O Telegram recebe as oportunidades de compra e as vendas da carteira simulada. Se quiseres alertas das tuas posições no Telegram, usa o modo servidor (abaixo).
+- No GitHub não há botão "Analisar agora" instantâneo: o botão abre a página do workflow, onde carregas em **Run workflow**.
+- Se o repositório ficar 60 dias sem atividade, o GitHub desliga as execuções agendadas. Se isso acontecer, reativa-as em *Actions*.
+
+## Modo servidor (opcional, no teu PC)
 
 ```bash
 python -m venv .venv
@@ -52,25 +72,13 @@ cp .env.example .env             # Windows: copy .env.example .env
 python -m bot
 ```
 
-Abre **http://127.0.0.1:8000**. O primeiro ciclo demora 1–2 minutos a recolher dados e a análise completa corre logo a seguir.
+Abre **http://127.0.0.1:8000**. É o mesmo site, mas com preços a cada 5 minutos, o botão **Analisar agora** e as tuas posições guardadas no servidor (com alertas no Telegram). O primeiro ciclo demora 1 a 2 minutos.
 
 Para ver só o design com dados fictícios: abre `app/index.html` diretamente no browser, ou `http://127.0.0.1:8000/?demo`.
 
-## Ver no telemóvel
+Para o ter sempre ligado num servidor caseiro ou VPS: `docker compose up -d --build`. Para o abrir fora de casa, a forma mais simples e segura é o **[Tailscale](https://tailscale.com)**; se o expuseres à internet, define sempre um `DASHBOARD_TOKEN` longo no `.env`.
 
-O bot tem de estar sempre ligado: num PC que fique ligado, num servidor caseiro (Raspberry Pi) ou num VPS (~4–6 €/mês):
-
-```bash
-docker compose up -d --build
-```
-
-Depois, para abrires no telemóvel, a forma mais simples e segura é o **[Tailscale](https://tailscale.com)** (grátis): instala-o no servidor e no telemóvel e abre `http://<nome-do-servidor>:8000`. Para isso muda no `docker-compose.yml` a porta para `"8000:8000"` e define `DASHBOARD_TOKEN` no `.env` (a app pede-o na primeira vez).
-
-Se preferires um endereço público (`https://invest.teudominio.pt`), põe a app atrás de HTTPS (Caddy, Cloudflare Tunnel) e define sempre um `DASHBOARD_TOKEN` longo.
-
-**Instalar como app:**
-- **iPhone (Safari)**: botão Partilhar → *Adicionar ao ecrã principal*.
-- **Android (Chrome)**: menu ⋮ → *Instalar app*.
+Para gerar o site estático à mão (o que o GitHub faz): `python -m bot --once --out _site/data` e copia `app/` para `_site/`.
 
 ## Alertas no Telegram (grátis)
 
@@ -83,21 +91,23 @@ Recebes, no máximo uma vez por dia por ativo e por regra:
 
 ## As tuas posições
 
-No separador **Carteira → As minhas posições → Adicionar** registas o que compraste (símbolo, quantidade, preço). A partir daí a app vigia essa posição e mostra:
+No separador **Carteira → As minhas posições → Adicionar** registas o que compraste (símbolo, quantidade, preço). A partir daí o site vigia essa posição e mostra:
 - a barra stop → preço → alvo;
 - a recomendação atual (manter, reforçar, vender parte, vender);
 - *quando vender*, em linguagem simples;
-- alertas de venda (também no Telegram).
+- alertas de venda (no modo servidor, também no Telegram).
 
 Quando venderes na corretora, carrega em **Já vendi / remover**.
 
-Ações dos EUA usam só o ticker (`AAPL`, `BRK.B`). Outras bolsas usam `BOLSA:TICKER` como na TradingView (`EURONEXT:EDP`, `EURONEXT:GALP`, `XETR:SAP`, `LSE:SHEL`); os sufixos ao estilo Yahoo (`EDP.LS`, `SAP.DE`) também funcionam e são convertidos. Os preços são convertidos para USD com câmbios da TradingView; na app podes ver tudo em EUR ou USD (⚙️ Definições).
+Ações dos EUA usam só o ticker (`AAPL`, `BRK.B`). Outras bolsas usam `BOLSA:TICKER` como na TradingView (`EURONEXT:EDP`, `EURONEXT:GALP`, `XETR:SAP`, `LSE:SHEL`); os sufixos ao estilo Yahoo (`EDP.LS`, `SAP.DE`) também funcionam e são convertidos. Os preços são convertidos para USD com câmbios da TradingView; no site podes ver tudo em EUR ou USD (⚙️ Definições).
 
-## A app
+## O que tem o site
 
 - **Início**: valor da carteira simulada e gráfico, **"Vender agora"** (alertas das tuas posições), **"Melhores para comprar"**, estado da análise e mercado (S&P 500, Bitcoin, EUR/USD).
 - **Sinais**: todos os ativos ordenados pela pontuação final, com filtros Ações/Cripto e Comprar/Vender e pesquisa.
-- **Detalhe de um ativo** (toca em qualquer linha): gráfico da TradingView (ações) ou gráfico de 1 ano com stop/alvo/entrada (cripto), Resumo técnico da TradingView, decisão, plano, *quando vender*, a análise técnica, de notícias e de risco, indicadores e notícias. Botões **Analisar agora** e **Comprei este**.
+- **Detalhe de um ativo** (clica em qualquer linha; no PC abre num painel à direita): gráfico da TradingView (ações) ou gráfico de 1 ano com stop/alvo/entrada (cripto), Resumo técnico da TradingView, decisão, plano, *quando vender*, a análise técnica, de notícias e de risco, indicadores e notícias. Botões **Analisar agora** e **Comprei este**.
+
+No PC o menu fica no topo; no telemóvel fica em baixo.
 - **Carteira**: as tuas posições e a carteira simulada com as ordens.
 - **Atividade**: mudanças de recomendação, ordens simuladas e alertas.
 
@@ -113,8 +123,10 @@ bot/
   portfolio.py    carteira simulada, as tuas posições e as regras de venda
   notifier.py     Telegram
   engine.py       ciclos de preços e de análise, alertas, histórico
-  server.py       API FastAPI + app
-app/              PWA (HTML/CSS/JS sem dependências, manifest, service worker, ícones)
+  server.py       API FastAPI + site (modo servidor)
+  site.py         modo site: uma ronda e exporta JSON estático (GitHub Pages)
+app/              o site (HTML/CSS/JS sem dependências)
+.github/workflows/site.yml   análise a cada 30 min + publicação no GitHub Pages
 tests/            pytest
 ```
 
@@ -127,9 +139,10 @@ python -m pytest -q
 
 ## Limitações conhecidas
 
-- A TradingView **não tem uma API pública oficial de dados**: o bot usa o mesmo serviço que o "Stock Screener" do site. É gratuito, mas pode mudar sem aviso, e os termos de utilização da TradingView restringem o acesso automático. O bot faz poucos pedidos (um por ciclo para todas as ações, notícias com cache de 2 h); usa-o para fins pessoais. Os dados são os do plano gratuito (com atraso de ~15 min nas bolsas dos EUA). O gráfico na app é o widget oficial e gratuito da TradingView.
+- A TradingView **não tem uma API pública oficial de dados**: o bot usa o mesmo serviço que o "Stock Screener" do site. É gratuito, mas pode mudar sem aviso, e os termos de utilização da TradingView restringem o acesso automático. O bot faz poucos pedidos (um por ciclo para todas as ações, notícias com cache de 2 h); usa-o para fins pessoais. Os dados são os do plano gratuito (com atraso de ~15 min nas bolsas dos EUA). O gráfico no site é o widget oficial e gratuito da TradingView.
 - A Binance não está disponível em todas as regiões; nesse caso o bot passa a usar os indicadores da TradingView também para cripto.
 - Velas diárias: o bot é para investir a dias/semanas, não para day trading.
 - A leitura de notícias é simples (palavras-chave nas manchetes em inglês): não percebe contexto nem ironia, por isso pesa pouco na decisão.
+- No GitHub Pages os dados são de há no máximo ~30 min (o GitHub às vezes atrasa as execuções agendadas).
 - A carteira simulada só negoceia ações com a bolsa aberta (cripto a qualquer hora) e assume execução ao último preço com 0,1% de comissão.
 - Sem execução de ordens reais. Se um dia quiseres isso, o passo seguinte seria ligar uma corretora com API (ex.: Alpaca para ações, ccxt para exchanges cripto), sempre começando em testnet.

@@ -1,10 +1,14 @@
-/* InvestAI — app (PWA) sem dependências. */
+/* InvestAI — site sem dependências.
+ * Funciona de duas formas: com o servidor local (python -m bot, API em /api) ou como site
+ * estático no GitHub Pages (lê data/state.json, publicado pelo GitHub Actions). */
 (() => {
   "use strict";
 
   const $ = (id) => document.getElementById(id);
   const DEMO = location.protocol === "file:" || new URLSearchParams(location.search).has("demo");
-  const REFRESH_MS = 15000;
+  let STATIC = !DEMO && (location.hostname.endsWith(".github.io") || new URLSearchParams(location.search).has("static"));
+  const REFRESH_MS = 15000, STATIC_REFRESH_MS = 120000;
+  let lastLoad = 0;
 
   // ------------------------------------------------------------ formatação
   let cur = localStorage.getItem("ia_cur") || "EUR";
@@ -58,7 +62,9 @@
   // ------------------------------------------------------------------ API
   async function api(path, opts = {}) {
     if (DEMO) return Demo.api(path, opts);
+    if (STATIC) return Site.api(path, opts);
     const res = await fetch(path, { ...opts, headers: { "Content-Type": "application/json", ...(token ? { "X-Token": token } : {}) } });
+    if (res.status === 404 && path === "/api/state") { STATIC = true; return Site.api(path, opts); }
     if (res.status === 401) { openSettings("Introduz o token de acesso (DASHBOARD_TOKEN)."); throw new Error("auth"); }
     if (!res.ok) {
       let msg = `HTTP ${res.status}`;
@@ -71,9 +77,12 @@
   async function load() {
     try {
       state = await api("/api/state");
+      lastLoad = Date.now();
       render();
     } catch (e) {
-      if (e.message !== "auth") setStatus("offline", "Sem ligação");
+      if (e.message === "auth") return;
+      setStatus("offline", "Sem ligação");
+      if (STATIC && !state) { const b = $("banner"); b.hidden = false; b.className = "banner glass"; b.textContent = `Sem dados: ${e.message}`; }
     }
   }
 
@@ -102,6 +111,12 @@
   function render() {
     const s = state;
     if (DEMO) setStatus("demo", "Demo");
+    else if (STATIC) {
+      const g = (s.site && s.site.generated) || s.last_tick;
+      const a = ago(g), A = a.charAt(0).toUpperCase() + a.slice(1);
+      if (Date.now() / 1000 - g > 3 * 3600) setStatus("paused", `Parado · ${a}`);
+      else setStatus("running", A);
+    }
     else if (s.status === "paused") setStatus("paused", "Em pausa");
     else if (s.analysis.running) setStatus("thinking", s.analysis.current ? `A analisar ${s.analysis.current}` : "A analisar");
     else setStatus("running", "Ativo");
@@ -167,6 +182,7 @@
     $("anStatus").textContent = an.running ? `A analisar ${an.current || "…"}` : `Última análise ${ago(an.last_cycle)}${an.next_cycle ? ` · próxima ${inT(an.next_cycle)}` : ""}`;
     $("anStats").innerHTML = `<div><span class="label">Analisados</span><b>${an.analyzed}/${an.total}</b></div><div><span class="label">Ações</span><b>${s.signals.filter((r) => r.kind === "stock").length}</b></div><div><span class="label">Cripto</span><b>${s.signals.filter((r) => r.kind === "crypto").length}</b></div>`;
     $("analyzeBtn").disabled = an.running;
+    $("analyzeLabel").textContent = STATIC ? "Correr agora no GitHub" : "Analisar agora";
 
     const m = s.market || {};
     const line = (label, d) => d ? `<div><span>${label}</span><span><span class="num">${price(d.price)}</span> <span class="${cls(d.ret_1d)} small">${pct(d.ret_1d)}</span></span></div>` : "";
@@ -229,7 +245,7 @@
     $("pfMine").hidden = pfTab !== "mine";
     $("pfPaper").hidden = pfTab !== "paper";
     $("holdingsList").innerHTML = s.holdings.length ? s.holdings.map((h) => posCard(h, true)).join("")
-      : `<div class="glass card empty">Ainda não registaste posições.<br>Adiciona o que compraste e a app passa a vigiar quando deves vender.</div>`;
+      : `<div class="glass card empty">Ainda não registaste posições.<br>Adiciona o que compraste e o site passa a vigiar quando deves vender.</div>`;
     const p = s.portfolio;
     $("paperKpis").innerHTML = `
       <div><div class="label">Valor</div><div class="v">${money(p.equity)}</div></div>
@@ -391,7 +407,11 @@
       Compra quando a pontuação ≥ ${s.buy_score} e a confiança ≥ ${Math.round(s.min_confidence * 100)}%.<br>
       Preços a cada ${Math.round(s.poll_seconds / 60)} min · análise completa a cada ${s.analysis_minutes} min.<br>
       Máximo ${s.max_positions} posições, ${Math.round(s.max_position_pct * 100)}% cada.<br>
-      Alertas Telegram: ${s.telegram ? "ligados" : "desligados (TELEGRAM_TOKEN no .env)"}.` : "");
+      Alertas Telegram: ${s.telegram ? "ligados" : STATIC ? "desligados (segredos TELEGRAM_TOKEN e TELEGRAM_CHAT_ID no GitHub)" : "desligados (TELEGRAM_TOKEN no .env)"}.` : "") +
+      (STATIC ? `<p>Este site é atualizado sozinho pelo GitHub a cada ${(s && s.analysis_minutes) || 30} min. As tuas posições ficam guardadas <b>só neste browser</b>: usa Exportar/Importar para as passar para outro aparelho.</p>` : "");
+    $("tokenRow").hidden = STATIC || DEMO;
+    $("dangerZone").hidden = STATIC;
+    $("backupRow").hidden = !STATIC;
     openModal("settingsModal");
   }
 
@@ -406,6 +426,13 @@
     f.querySelectorAll("label").forEach((l) => { l.childNodes[0].nodeValue = l.childNodes[0].nodeValue.replace(/\((USD|EUR)\)/, `(${cur})`); });
     openModal("holdingModal");
     setTimeout(() => (prefill.symbol ? f.qty : f.symbol).focus(), 50);
+  }
+
+  function runOnGitHub() {
+    const repo = state && state.site && state.site.repo;
+    if (!repo) { toast("A análise corre sozinha a cada 30 min."); return; }
+    toast("No GitHub, carrega em “Run workflow”. O site atualiza em ~3 min.");
+    window.open(`https://github.com/${repo}/actions/workflows/site.yml`, "_blank", "noopener");
   }
 
   function confirmBox(title, text, ok) {
@@ -442,7 +469,14 @@
     segment("curSeg", "c", (v) => { cur = v; localStorage.setItem("ia_cur", v); if (state) render(); });
     $("search").addEventListener("input", (e) => { query = e.target.value.trim().toLowerCase(); renderSignals(); });
     $("settingsBtn").addEventListener("click", () => openSettings());
-    $("analyzeBtn").addEventListener("click", () => command("analyze"));
+    $("analyzeBtn").addEventListener("click", () => (STATIC ? runOnGitHub() : command("analyze")));
+    $("exportBtn").addEventListener("click", () => Site.exportHoldings());
+    $("importFile").addEventListener("change", async (e) => {
+      const f = e.target.files[0]; e.target.value = "";
+      if (!f) return;
+      try { const n = Site.importHoldings(await f.text()); toast(`${n} posição(ões) importada(s).`); closeModals(); load(); }
+      catch (err) { toast(`Erro: ${err.message}`); }
+    });
     $("addHoldingBtn").addEventListener("click", () => openHolding());
     $("sheetClose").addEventListener("click", () => ($("sheetBg").hidden = true));
     $("sheetBg").addEventListener("click", (e) => { if (e.target === $("sheetBg")) $("sheetBg").hidden = true; });
@@ -458,7 +492,7 @@
         return;
       }
       const an = t.closest("[data-analyze]");
-      if (an) { command("analyze", an.dataset.analyze); return; }
+      if (an) { if (STATIC) runOnGitHub(); else command("analyze", an.dataset.analyze); return; }
       const own = t.closest("[data-own]");
       if (own) { $("sheetBg").hidden = true; go("portfolio"); openHolding({ symbol: own.dataset.own.replace(/-USD$/, ""), kind: own.dataset.kind, price: +own.dataset.price }); return; }
       const rm = t.closest("[data-remove]");
@@ -489,7 +523,7 @@
         stop: toUsd(f.stop.value), target: toUsd(f.target.value), note: f.note.value.trim() };
       try {
         await api("/api/holdings", { method: "POST", body: JSON.stringify(body) });
-        closeModals(); toast("Posição guardada. Vou analisá-la já."); load();
+        closeModals(); toast(STATIC ? "Posição guardada neste browser." : "Posição guardada. Vou analisá-la já."); load();
       } catch (err) { if (err.message !== "auth") toast(`Erro: ${err.message}`); }
     });
 
@@ -590,9 +624,128 @@
     };
   })();
 
+
+  // ------------------------------------------------------ site estático
+  // No GitHub Pages não há servidor: lê os JSON publicados e guarda as tuas posições no browser.
+  const Site = (() => {
+    const KEY = "ia_holdings";
+    const US = ["NASDAQ", "NYSE", "AMEX"];
+    const SUFFIX = { LS: "EURONEXT", PA: "EURONEXT", AS: "EURONEXT", BR: "EURONEXT", DE: "XETR", F: "FWB", L: "LSE", MC: "BME", MI: "MIL", SW: "SIX", TO: "TSX", HK: "HKEX", T: "TSE" };
+    const read = () => { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch (_) { return []; } };
+    const write = (hs) => localStorage.setItem(KEY, JSON.stringify(hs));
+    const file = (k) => k.replace(/[^A-Za-z0-9.-]/g, "_");
+    const symOf = (k) => (k.endsWith("-USD") ? k.slice(0, -4) : k.split(":").pop());
+    const kindOf = (k) => (k.endsWith("-USD") ? "crypto" : "stock");
+    function keyOf(symbol, kind) {
+      const s = symbol.trim().toUpperCase();
+      if (kind === "crypto") return s.replace(/-USD$/, "") + "-USD";
+      if (s.includes(":")) { const [e, t] = s.split(":"); return US.includes(e) ? t : `${e}:${t}`; }
+      const m = s.match(/^(.+)\.([A-Z]{1,2})$/);
+      if (m && SUFFIX[m[2]]) return `${SUFFIX[m[2]]}:${m[1].replace(/-/g, ".")}`;
+      return s.replace(/-/g, ".");
+    }
+    async function get(url) {
+      const r = await fetch(`${url}?t=${Date.now()}`, { cache: "no-store" });
+      if (!r.ok) throw new Error(r.status === 404 ? "o GitHub ainda não publicou a primeira análise (demora ~5 min)" : `HTTP ${r.status}`);
+      return r.json();
+    }
+    const short = (v) => price(v);
+
+    function exitSignals(h, r, S) {
+      const out = [], px = r.price, atr = r.atr || px * 0.04, high = Math.max(h.highest || px, px);
+      if (h.stop && px <= h.stop) out.push({ rule: "stop", action: "sell", urgency: "high", msg: `Stop atingido (${short(h.stop)}). Vender tudo.` });
+      else if (high >= h.entry + atr && px <= high - S.atr_trail_mult * atr && px > h.entry)
+        out.push({ rule: "trailing", action: "sell", urgency: "high", msg: `Caiu ${S.atr_trail_mult}×ATR desde o máximo (${short(high)}). Proteger o lucro: vender.` });
+      if (h.target && px >= h.target && !h.took_profit)
+        out.push({ rule: "target", action: "trim", urgency: "medium", msg: `Alvo atingido (${short(h.target)}). Vender metade e subir o stop para a entrada.` });
+      if (r.trend_broken && r.quant < S.exit_score)
+        out.push({ rule: "trend", action: "sell", urgency: "medium", msg: "Tendência partida: abaixo da média de 50 dias com MACD negativo." });
+      const pnl = px / h.entry - 1;
+      if ((r.rsi || 0) > 78 && pnl > 0.15)
+        out.push({ rule: "analysis", action: "trim", urgency: "medium", msg: `Subida esticada (RSI ${Math.round(r.rsi)}) com ${Math.round(pnl * 100)}% de lucro: realizar parte.` });
+      return out;
+    }
+
+    function holdings(s) {
+      const by = Object.fromEntries(s.signals.map((r) => [r.key, r]));
+      const S = { atr_trail_mult: 3, exit_score: 35, reward_risk: 2, ...s.settings }, hs = read();
+      const rows = hs.map((h) => {
+        const r = by[h.key], sym = symOf(h.key), kind = kindOf(h.key);
+        if (!r) return { ...h, sym, kind, name: sym, price: h.entry, value: h.qty * h.entry, pnl: 0, pnl_pct: 0, has_data: false, alerts: [],
+          sell_when: "Sem dados: este ativo não está na lista que o bot acompanha. Junta-o à variável STOCKS no GitHub (Settings → Secrets and variables → Actions → Variables)." };
+        const px = r.price;
+        h.highest = Math.max(h.highest || h.entry, px);
+        if (!h.user_stop && r.stop && r.stop > (h.stop || 0) && r.stop < px) h.stop = r.stop;
+        // alvo: o teu, ou risco/retorno a partir da tua entrada (nunca abaixo do que pagaste)
+        if (!h.user_target) h.target = Math.max(r.target, h.entry + S.reward_risk * Math.max(h.entry - (h.stop || r.stop), h.entry * 0.05));
+        const alerts = exitSignals(h, r, S).map((a) => ({ owner: "tua", id: h.id, key: h.key, sym, ...a, price: px, pnl_pct: px / h.entry - 1 }));
+        const sell = alerts.find((a) => a.action === "sell"), trim = alerts.find((a) => a.action === "trim");
+        const action = sell ? "sell" : trim ? "trim" : r.action === "buy" || r.action === "add" ? "add" : "hold";
+        return { ...h, sym, kind, name: r.name, price: px, value: h.qty * px, pnl: h.qty * (px - h.entry), pnl_pct: px / h.entry - 1, has_data: true,
+          action, final: r.final, confidence: r.confidence, thesis: r.thesis, alerts,
+          sell_when: `Vende tudo se fechar abaixo de ${short(h.stop)}. Ao chegar a ${short(h.target)} vende metade e sobe o stop para o preço de entrada. Vende também se a tendência partir (abaixo da média de 50 dias com MACD negativo).` };
+      });
+      write(hs);
+      return rows;
+    }
+
+    async function api(path, opts = {}) {
+      const method = (opts.method || "GET").toUpperCase();
+      if (path === "/api/state") {
+        const s = await get("data/state.json");
+        const mine = holdings(s), keys = new Set(mine.map((h) => h.key));
+        s.holdings = mine;
+        s.alerts = mine.flatMap((h) => h.alerts).concat(s.alerts);
+        s.signals.forEach((r) => { if (keys.has(r.key)) { r.held = true; if (r.action === "buy") r.action = "add"; } });
+        s.buys = s.buys.filter((k) => !keys.has(k));
+        return s;
+      }
+      if (path.startsWith("/api/asset/")) {
+        const key = decodeURIComponent(path.slice(11));
+        const d = await get(`data/asset/${file(key)}.json`);
+        const h = read().find((x) => x.key === key);
+        if (h) d.position = { source: "tua", qty: h.qty, entry: h.entry, stop: h.stop, target: h.target };
+        return d;
+      }
+      if (path === "/api/holdings" && method === "POST") {
+        const b = JSON.parse(opts.body);
+        if (!b.symbol || !/^[A-Za-z0-9.:_=^-]{1,24}$/.test(b.symbol.trim())) throw new Error("símbolo inválido");
+        if (!(b.qty > 0) || !(b.entry > 0)) throw new Error("quantidade e preço têm de ser maiores que zero");
+        if (b.stop && b.stop >= b.entry) throw new Error("o stop tem de ficar abaixo do preço de compra");
+        const h = { id: Math.random().toString(36).slice(2, 10), key: keyOf(b.symbol, b.kind), qty: b.qty, entry: b.entry,
+          stop: b.stop || null, target: b.target || null, user_stop: !!b.stop, user_target: !!b.target, note: b.note || "", added: Date.now() / 1000, highest: b.entry };
+        write(read().concat(h));
+        return h;
+      }
+      if (path.startsWith("/api/holdings/") && method === "DELETE") {
+        const id = path.split("/").pop();
+        write(read().filter((h) => h.id !== id));
+        return { result: "ok" };
+      }
+      throw new Error("isto só existe com o servidor local (python -m bot)");
+    }
+
+    function exportHoldings() {
+      const blob = new Blob([JSON.stringify(read(), null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob); a.download = "investai-posicoes.json"; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    }
+    function importHoldings(text) {
+      const arr = JSON.parse(text);
+      if (!Array.isArray(arr) || arr.some((h) => !h || typeof h.key !== "string" || !(h.qty > 0) || !(h.entry > 0))) throw new Error("ficheiro inválido");
+      const cur = read(), ids = new Set(cur.map((h) => h.id));
+      const add = arr.filter((h) => !ids.has(h.id));
+      write(cur.concat(add));
+      return add.length;
+    }
+    return { api, exportHoldings, importHoldings };
+  })();
+
   // ------------------------------------------------------------ arranque
   bind();
   load();
-  setInterval(() => { if (!document.hidden) load(); }, REFRESH_MS);
-  if ("serviceWorker" in navigator && !DEMO && location.protocol !== "file:") navigator.serviceWorker.register("sw.js").catch(() => {});
+  setInterval(() => { if (!document.hidden && Date.now() - lastLoad >= (STATIC ? STATIC_REFRESH_MS : REFRESH_MS) - 500) load(); }, REFRESH_MS);
+  // Isto era uma app instalável (PWA): apaga o service worker antigo que possa ter ficado.
+  if ("serviceWorker" in navigator) navigator.serviceWorker.getRegistrations().then((rs) => rs.forEach((r) => r.unregister())).catch(() => {});
 })();

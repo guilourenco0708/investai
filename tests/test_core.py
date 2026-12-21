@@ -331,3 +331,20 @@ def test_engine_uses_tradingview_indicators_without_candles(tmp_path):
     d = eng.asset_detail("AAPL")
     assert d["closes"] == [] and d["tv_label"] == "Compra forte"
     assert "TradingView" in eng.analyses["AAPL"]["analysts"]["technical"]["summary"]
+
+
+def test_site_export_writes_static_json(tmp_path):
+    import json
+    from bot.site import asset_file, run_once
+    m = FakeMarket()
+    eng = Engine(cfg(tmp_path / "state", stocks=["AAPL", "XOM"], crypto_top_n=2, buy_score=60), market=m)
+    eng.add_holding("XOM", "stock", 1, 100, None, None)   # posição do servidor nunca vai para o site público
+    out = tmp_path / "site"
+    run_once(eng.cfg, str(out), engine=eng)
+    s = json.loads((out / "state.json").read_text())
+    assert s["holdings"] == [] and all(a["owner"] != "tua" for a in s["alerts"])
+    assert s["site"]["next"] > s["site"]["generated"] and s["settings"]["atr_trail_mult"] == 3.0
+    assert {"atr", "trend_broken"} <= set(s["signals"][0])
+    assert (out / "asset" / "BTC-USD.json").exists() and asset_file("EURONEXT:EDP") == "EURONEXT_EDP"
+    d = json.loads((out / "asset" / "XOM.json").read_text())
+    assert d["position"] is None
