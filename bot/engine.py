@@ -144,7 +144,7 @@ class Engine:
         crypto: list[str] = []
         if cfg.crypto_top_n > 0:
             try:
-                crypto = [r["base"] for r in self.market.binance_top(cfg.crypto_top_n)]
+                crypto = [r["base"] for r in self.market.binance_top(cfg.crypto_top_n, cfg.stocks)]
             except Exception as e:  # noqa: BLE001
                 log.warning("Ranking Binance: %s", e)
                 self.event("warn", "Não consegui ler o ranking da Binance; uso a lista fixa de cripto.")
@@ -174,12 +174,18 @@ class Engine:
 
     def update_market(self) -> None:
         keys = list(dict.fromkeys(self.universe + list(CONTEXT_KEYS)))
-        failed = []
+        failed, young = [], []
         with ThreadPoolExecutor(max_workers=6) as ex:
             results = list(ex.map(self._fetch, keys))
         for key, h, err in results:
             if h is None or len(h.get("candles") or []) < 30:
                 failed.append(f"{display(key)} ({err or 'histórico curto'})")
+                continue
+            if is_crypto(key) and key not in CONTEXT_KEYS and (indicators.volatility([c["c"] for c in h["candles"]], 30, 365) or 0) < 0.05:
+                continue  # stablecoin (preço quase fixo): nada a analisar
+            if (is_crypto(key) and len(h["candles"]) < self.cfg.crypto_min_days
+                    and key not in self.held_keys() and key not in CONTEXT_KEYS):
+                young.append(display(key))
                 continue
             kind = "crypto" if is_crypto(key) else "stock"
             ind = indicators.compute(h["candles"], h["price"], kind)
@@ -194,6 +200,9 @@ class Engine:
                     self.context[key] = rec
                 if key in self.universe:
                     self.assets[key] = rec
+        if young and young != getattr(self, "_young", None):
+            self._young = young
+            self.event("info", f"Ignorei {len(young)} cripto(s) com menos de {self.cfg.crypto_min_days} dias: {', '.join(young)}")
         if failed:
             self.event("warn", f"Sem dados para {len(failed)} ativo(s): {', '.join(failed[:6])}")
         try:
@@ -423,9 +432,10 @@ class Engine:
             if not is_crypto(key) and not a["market_open"]:
                 continue
             cands.append((rec["final"], key, rec, an))
-        cands.sort(reverse=True)
+        cands.sort(reverse=True, key=lambda c: c[0])
+        bought = 0
         for _, key, rec, an in cands:
-            if len(self.paper.pos) >= cfg.max_positions:
+            if len(self.paper.pos) >= cfg.max_positions or bought >= cfg.max_buys_per_cycle:
                 break
             a = self.assets[key]
             px = a["price"]
@@ -442,6 +452,7 @@ class Engine:
             res = self.paper.buy(key, usd, px, stop, target)
             why = (an or {}).get("manager", {}).get("thesis") or ", ".join(a["reasons"][:2])
             self._record(key, "buy", res, "entrada", why)
+            bought += 1
 
     def _record(self, key: str, side: str, res: dict, rule: str, why: str) -> None:
         sym = display(key)

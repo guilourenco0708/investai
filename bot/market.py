@@ -20,6 +20,8 @@ log = logging.getLogger("market")
 
 UA = {"User-Agent": "Mozilla/5.0 (compatible; investai/1.0)"}
 YAHOO = "https://query1.finance.yahoo.com"
+# Ações/ETFs tokenizados na Binance têm o ticker + "B" (NVDAB, SOXLB): não são cripto.
+TOKENIZED_EXTRA = {"SOXL", "TQQQ", "SQQQ", "QQQ", "SPY", "MSTR", "HOOD", "CRCL", "GLD", "SLV", "IWM", "ARKK"}
 STABLES = {"USDT", "USDC", "FDUSD", "TUSD", "BUSD", "DAI", "USDP", "USDD", "EUR", "EURI", "AEUR",
            "PYUSD", "USDE", "USD1", "XUSD", "BFUSD", "RLUSD", "GBP", "TRY", "BRL"}
 LEVERAGED_SUFFIXES = ("UP", "DOWN", "BULL", "BEAR")
@@ -80,10 +82,10 @@ class MarketData:
         return parse_rss(r.content, limit)
 
     # ------------------------------------------------------------ Binance
-    def binance_top(self, n: int) -> list[dict]:
-        """As N moedas com mais volume em USDT, sem stablecoins nem tokens alavancados."""
+    def binance_top(self, n: int, stock_tickers: list[str] | None = None) -> list[dict]:
+        """As N moedas com mais volume em USDT, sem stablecoins, tokens alavancados nem ações tokenizadas."""
         rows = self._get(f"{self.binance}/api/v3/ticker/24hr").json()
-        return top_binance_rows(rows, n)
+        return top_binance_rows(rows, n, stock_tickers)
 
     def binance_klines(self, base: str, limit: int = 400) -> list[dict]:
         rows = self._get(f"{self.binance}/api/v3/klines", symbol=f"{base}USDT", interval="1d", limit=limit).json()
@@ -154,7 +156,8 @@ def parse_yahoo_chart(data: dict) -> dict:
             "market_open": market_open}
 
 
-def top_binance_rows(rows: list[dict], n: int) -> list[dict]:
+def top_binance_rows(rows: list[dict], n: int, stock_tickers: list[str] | None = None) -> list[dict]:
+    tokenized = TOKENIZED_EXTRA | {t.upper() for t in (stock_tickers or [])}
     out = []
     for r in rows:
         sym = r.get("symbol", "")
@@ -162,6 +165,8 @@ def top_binance_rows(rows: list[dict], n: int) -> list[dict]:
             continue
         base = sym[:-4]
         if base in STABLES or any(base.endswith(s) and len(base) > len(s) for s in LEVERAGED_SUFFIXES):
+            continue
+        if base.endswith("B") and base[:-1] in tokenized:
             continue
         try:
             qv = float(r.get("quoteVolume") or 0)

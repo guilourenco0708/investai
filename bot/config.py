@@ -50,6 +50,7 @@ class Config:
     stocks: list[str] = field(default_factory=lambda: DEFAULT_STOCKS.split(","))
     crypto_top_n: int = 20              # as N criptos com mais volume na Binance (USDT)
     crypto_extra: list[str] = field(default_factory=list)
+    crypto_min_days: int = 120          # ignora moedas listadas há pouco tempo (pump-and-dump)
     crypto_fallback: list[str] = field(default_factory=lambda: DEFAULT_CRYPTO.split(","))
     blocklist: list[str] = field(default_factory=list)
     binance_base: str = "https://data-api.binance.vision"
@@ -79,6 +80,7 @@ class Config:
     # --- Carteira simulada ---
     paper_start_equity: float = 10_000
     max_positions: int = 10
+    max_buys_per_cycle: int = 2         # entra aos poucos em vez de gastar tudo no 1.º ciclo
     max_position_pct: float = 0.15
     risk_per_trade: float = 0.01        # perda máxima por posição se o stop for atingido
     max_crypto_pct: float = 0.40
@@ -107,6 +109,7 @@ class Config:
             stocks=_list("STOCKS", DEFAULT_STOCKS),
             crypto_top_n=_int("CRYPTO_TOP_N", 20),
             crypto_extra=_list("CRYPTO_EXTRA"),
+            crypto_min_days=_int("CRYPTO_MIN_DAYS", 120),
             crypto_fallback=_list("CRYPTO_FALLBACK", DEFAULT_CRYPTO),
             blocklist=_list("BLOCKLIST"),
             binance_base=_env("BINANCE_BASE", "https://data-api.binance.vision"),
@@ -128,6 +131,7 @@ class Config:
             reward_risk=_float("REWARD_RISK", 2.0),
             paper_start_equity=_float("PAPER_START_EQUITY", 10_000),
             max_positions=_int("MAX_POSITIONS", 10),
+            max_buys_per_cycle=_int("MAX_BUYS_PER_CYCLE", 2),
             max_position_pct=_float("MAX_POSITION_PCT", 0.15),
             risk_per_trade=_float("RISK_PER_TRADE", 0.01),
             max_crypto_pct=_float("MAX_CRYPTO_PCT", 0.40),

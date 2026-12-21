@@ -189,12 +189,12 @@
       <div class="row" data-key="${esc(r.key)}">
         ${ico(r.sym, r.kind)}
         <div class="row-main">
-          <div class="row-title">${esc(r.sym)}${r.held ? ' <span class="tag">TENS</span>' : ""}${r.ai_mode === "ai" ? ' <span class="tag" title="Analisado pelos agentes de IA">IA</span>' : ""}</div>
-          <div class="row-sub">${esc(r.name)}</div>
+          <div class="row-title">${esc(r.sym)}</div>
+          <div class="row-sub">${r.held ? '<span class="tag">TENS</span> ' : ""}${r.ai_mode === "ai" ? '<span class="tag" title="Analisado pelos agentes de IA">IA</span> ' : ""}${esc(r.name)}</div>
         </div>
         <div class="row-end"><span class="num">${price(r.price)}</span><span class="small ${cls(r.ret_1d)}">${pct(r.ret_1d)}</span></div>
         ${scoreRing(r.final)}
-        <div style="width:88px;text-align:right">${act(r.action)}</div>
+        <div style="min-width:76px;text-align:right">${act(r.action)}</div>
       </div>`).join("") : `<div class="empty">Nenhum ativo com estes filtros.</div>`;
   }
 

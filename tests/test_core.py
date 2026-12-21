@@ -133,8 +133,8 @@ def test_parse_yahoo_chart_skips_nulls():
 def test_binance_top_filters_stables_and_leveraged():
     rows = [{"symbol": s, "quoteVolume": str(v), "lastPrice": "1", "priceChangePercent": "1"}
             for s, v in [("BTCUSDT", 9e9), ("USDCUSDT", 8e9), ("ETHUSDT", 5e9), ("BTCUPUSDT", 4e9),
-                         ("SOLBTC", 3e9), ("SOLUSDT", 1e9)]]
-    assert [r["base"] for r in top_binance_rows(rows, 5)] == ["BTC", "ETH", "SOL"]
+                         ("SOLBTC", 3e9), ("NVDABUSDT", 2e9), ("BNBUSDT", 1.5e9), ("SOLUSDT", 1e9)]]
+    assert [r["base"] for r in top_binance_rows(rows, 5, ["NVDA"])] == ["BTC", "ETH", "BNB", "SOL"]
 
 
 def test_parse_rss():
@@ -230,7 +230,7 @@ class FakeMarket:
         self.px = {"AAPL": series(drift=0.003), "XOM": series(drift=-0.003), "SPY": series(),
                    "BTC-USD": series(start=60000), "ETH-USD": series(start=3000, drift=0.003)}
 
-    def binance_top(self, n):
+    def binance_top(self, n, stocks=None):
         return [{"base": "BTC"}, {"base": "ETH"}][:n]
 
     def history(self, key):
@@ -246,7 +246,7 @@ class FakeMarket:
         return []
 
 
-def test_engine_tick_buys_uptrends_and_alerts_on_holding_stop(tmp_path):
+def test_engine_tick_buys_uptrends_and_alerts_on_holding_stop(tmp_path):  # noqa: D103
     c = cfg(tmp_path, stocks=["AAPL", "XOM"], crypto_top_n=2, buy_score=60)
     eng = Engine(c, market=FakeMarket())
     eng.tick()
@@ -299,3 +299,17 @@ def test_server_endpoints(tmp_path):
     assert client.delete(f"/api/holdings/{r.json()['id']}", headers=H).status_code == 200
     assert client.post("/api/control", json={"action": "nope"}, headers=H).status_code == 400
     assert client.get("/").status_code == 200
+
+
+def test_engine_skips_stablecoins_and_limits_buys_per_cycle(tmp_path):
+    m = FakeMarket()
+    m.px["USDX-USD"] = series(start=1.0, drift=0.0, wiggle=0.0001)
+    m.px["SOL-USD"] = series(start=150, drift=0.003)
+    m.binance_top = lambda n, stocks=None: [{"base": b} for b in ("BTC", "ETH", "SOL", "USDX")]
+    c = cfg(tmp_path, stocks=["AAPL"], crypto_top_n=4, buy_score=60, max_buys_per_cycle=1)
+    eng = Engine(c, market=m)
+    eng.tick()
+    assert "USDX-USD" not in eng.assets and "SOL-USD" in eng.assets
+    assert len(eng.paper.pos) == 1   # vários candidatos, mas só 1 compra por ciclo
+    eng.tick()
+    assert len(eng.paper.pos) == 2
