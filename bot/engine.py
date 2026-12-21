@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from . import indicators
 from .analysis import analyze_asset
 from .config import Config
-from .market import MarketData, crypto_key, display, is_crypto
+from .market import MarketData, crypto_key, display, is_crypto, stock_key, tv_rating_label
 from .notifier import Notifier
 from .portfolio import Holdings, PaperPortfolio, exit_signals, raise_stop
 from .screener import final_score, quant_action, score_asset, stop_and_target
@@ -85,6 +85,7 @@ class Engine:
         self._stop = threading.Event()
         self._paths = {"analyses": p("analyses.json"), "history": p("history.json")}
         self._load()
+        self._migrate_keys()
 
     # ------------------------------------------------------------- persistência
     def _load(self) -> None:
@@ -103,6 +104,14 @@ class Engine:
             self.last_cycle = h.get("last_cycle", 0.0)
         except (OSError, ValueError):
             pass
+
+    def _migrate_keys(self) -> None:
+        """Tickers antigos ao estilo Yahoo (EDP.LS, BRK-B) passam ao formato da TradingView."""
+        for h in self.holdings.items:
+            if not is_crypto(h["key"]):
+                h["key"] = stock_key(h["key"])
+        for k in [k for k in self.paper.pos if not is_crypto(k) and stock_key(k) != k]:
+            self.paper.pos[stock_key(k)] = self.paper.pos.pop(k)
 
     def _save(self) -> None:
         def dump(path, data):
@@ -138,18 +147,25 @@ class Engine:
     # ---------------------------------------------------------------- universo
     def refresh_universe(self) -> None:
         cfg = self.cfg
+        stocks = [stock_key(s) for s in cfg.stocks]
+        if cfg.stocks_top_n > 0:
+            try:
+                stocks += self.market.top_stocks(cfg.stocks_top_n)
+            except Exception as e:  # noqa: BLE001
+                log.warning("Ranking TradingView: %s", e)
+                self.event("warn", "Não consegui ler o ranking de ações da TradingView; uso só a tua lista.")
         crypto: list[str] = []
         if cfg.crypto_top_n > 0:
             try:
-                crypto = [r["base"] for r in self.market.binance_top(cfg.crypto_top_n, cfg.stocks)]
+                crypto = [r["base"] for r in self.market.binance_top(cfg.crypto_top_n, [display(s) for s in stocks])]
             except Exception as e:  # noqa: BLE001
                 log.warning("Ranking Binance: %s", e)
                 self.event("warn", "Não consegui ler o ranking da Binance; uso a lista fixa de cripto.")
                 crypto = cfg.crypto_fallback[: cfg.crypto_top_n]
         crypto += cfg.crypto_extra
-        keys = list(dict.fromkeys(cfg.stocks + [crypto_key(c) for c in crypto]))
+        keys = list(dict.fromkeys(stocks + [crypto_key(c) for c in crypto]))
         keys += [h["key"] for h in self.holdings.items] + list(self.paper.pos)
-        blocked = set(cfg.blocklist) | {crypto_key(b) for b in cfg.blocklist}
+        blocked = {stock_key(b) for b in cfg.blocklist} | {crypto_key(b) for b in cfg.blocklist}
         keys = [k for k in dict.fromkeys(keys) if k not in blocked]
         with self.lock:
             self.universe = keys
@@ -169,30 +185,45 @@ class Engine:
             log.warning("Dados de %s: %s", key, e)
             return key, None, type(e).__name__
 
+    def _stocks(self, keys: list[str]) -> list[tuple[str, dict | None, str]]:
+        """Todas as ações num só pedido à TradingView."""
+        if not keys:
+            return []
+        try:
+            got = self.market.stocks(keys)
+        except Exception as e:  # noqa: BLE001
+            log.warning("TradingView: %s", e)
+            return [(k, None, type(e).__name__) for k in keys]
+        return [(k, got.get(k), "" if k in got else "sem dados") for k in keys]
+
     def update_market(self) -> None:
         keys = list(dict.fromkeys(self.universe + list(CONTEXT_KEYS)))
         failed, young = [], []
         with ThreadPoolExecutor(max_workers=6) as ex:
-            results = list(ex.map(self._fetch, keys))
+            crypto = ex.map(self._fetch, [k for k in keys if is_crypto(k)])
+            results = self._stocks([k for k in keys if not is_crypto(k)]) + list(crypto)
         for key, h, err in results:
-            if h is None or len(h.get("candles") or []) < 30:
+            candles = (h or {}).get("candles") or []
+            if h is None or (not h.get("ind") and len(candles) < 30):
                 failed.append(f"{display(key)} ({err or 'histórico curto'})")
                 continue
-            if is_crypto(key) and key not in CONTEXT_KEYS and (indicators.volatility([c["c"] for c in h["candles"]], 30, 365) or 0) < 0.05:
+            kind = "crypto" if is_crypto(key) else "stock"
+            ind = h.get("ind") or indicators.compute(candles, h["price"], kind)
+            if is_crypto(key) and key not in CONTEXT_KEYS and (ind.get("vol_30d") or 0) < 0.05:
                 continue  # stablecoin (preço quase fixo): nada a analisar
-            if (is_crypto(key) and len(h["candles"]) < self.cfg.crypto_min_days
+            if (is_crypto(key) and candles and len(candles) < self.cfg.crypto_min_days
                     and key not in self.held_keys() and key not in CONTEXT_KEYS):
                 young.append(display(key))
                 continue
-            kind = "crypto" if is_crypto(key) else "stock"
-            ind = indicators.compute(h["candles"], h["price"], kind)
             q, reasons = score_asset(ind)
             rec = {"key": key, "sym": display(key), "name": h.get("name") or display(key), "kind": kind,
                    "price": h["price"], "ind": ind, "quant": round(q, 1), "reasons": reasons,
                    "quant_action": quant_action(q, ind, self.cfg), "market_open": h.get("market_open", True),
-                   "exchange": h.get("exchange", ""), "source": h.get("source", ""), "updated": _now()}
+                   "exchange": h.get("exchange", ""), "source": h.get("source", ""),
+                   "tv_symbol": h.get("tv_symbol") or (f"BINANCE:{display(key)}USDT" if is_crypto(key) else ""),
+                   "updated": _now()}
             with self.lock:
-                self.candles[key] = h["candles"][-400:]
+                self.candles[key] = candles[-400:]
                 if key in CONTEXT_KEYS:
                     self.context[key] = rec
                 if key in self.universe:
@@ -536,9 +567,9 @@ class Engine:
     def add_holding(self, symbol: str, kind: str, qty: float, entry: float, stop: float | None,
                     target: float | None, note: str = "") -> dict:
         sym = symbol.strip().upper()
-        if not sym or len(sym) > 20 or not all(c.isalnum() or c in ".-=^" for c in sym):
+        if not sym or len(sym) > 24 or not all(c.isalnum() or c in ".-=^:_" for c in sym):
             raise ValueError("símbolo inválido")
-        key = crypto_key(sym.removesuffix("-USD")) if kind == "crypto" else sym
+        key = crypto_key(sym.removesuffix("-USD")) if kind == "crypto" else stock_key(sym)
         with self.lock:
             h = self.holdings.add(key, qty, entry, stop, target, note)
         self._ensure_in_universe(key)
@@ -560,7 +591,9 @@ class Engine:
         return {"key": key, "sym": a["sym"], "name": a["name"], "kind": a["kind"], "price": a["price"],
                 "ret_1d": a["ind"]["ret_1d"], "ret_1m": a["ind"]["ret_1m"], "rsi": a["ind"]["rsi"],
                 "quant": a["quant"], "reasons": a["reasons"][:3], "held": key in held,
-                "market_open": a["market_open"], "thesis": m.get("thesis"), "sell_when": m.get("sell_when"),
+                "market_open": a["market_open"], "tv_rating": a["ind"].get("tv_rating"),
+                "tv_label": tv_rating_label(a["ind"].get("tv_rating")) if a["ind"].get("tv_rating") is not None else None,
+                "thesis": m.get("thesis"), "sell_when": m.get("sell_when"),
                 "horizon": m.get("horizon"), **rec}
 
     def snapshot(self) -> dict:
@@ -633,4 +666,5 @@ class Engine:
             an = self.analyses.get(key)
             news = (self.news.get(key) or (0, []))[1]
         return {**row, "ind": a["ind"], "exchange": a.get("exchange"), "source": a.get("source"),
+                "tv_symbol": a.get("tv_symbol", ""),
                 "closes": closes, "analysis": an, "news": news, "position": self.position_for(key)}

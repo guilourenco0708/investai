@@ -48,6 +48,7 @@ class Config:
 
     # --- Universo ---
     stocks: list[str] = field(default_factory=lambda: DEFAULT_STOCKS.split(","))
+    stocks_top_n: int = 50              # + as N maiores empresas dos EUA (screener da TradingView)
     crypto_top_n: int = 20              # as N criptos com mais volume na Binance (USDT)
     crypto_extra: list[str] = field(default_factory=list)
     crypto_min_days: int = 120          # ignora moedas listadas há pouco tempo (pump-and-dump)
@@ -93,6 +94,7 @@ class Config:
         c = cls(
             mode=_env("MODE", "paper").lower(),
             stocks=_list("STOCKS", DEFAULT_STOCKS),
+            stocks_top_n=_int("STOCKS_TOP_N", 50),
             crypto_top_n=_int("CRYPTO_TOP_N", 20),
             crypto_extra=_list("CRYPTO_EXTRA"),
             crypto_min_days=_int("CRYPTO_MIN_DAYS", 120),

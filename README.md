@@ -8,22 +8,25 @@ Cópia do [HyperCopy](https://github.com/guilourenco0708/hypercopy), mas em vez 
 
 Tudo numa **app para o telemóvel** (PWA: instala-se no ecrã inicial como uma app normal) e, se quiseres, com **alertas no Telegram**.
 
-**É grátis**: não usa nenhuma API paga. Os dados vêm do Yahoo Finance e da Binance, sem conta nem chave.
+**É grátis**: não usa nenhuma API paga. As ações são analisadas com dados da **TradingView** e as criptomoedas com a **Binance**, sem conta nem chave.
 
 > ⚠️ **Não é aconselhamento financeiro.** Os sinais são automáticos, por regras, e podem errar; o desempenho passado não garante resultados futuros. A app **não executa ordens reais**: tu decides e compras/vendes na tua corretora. Começa por ver como a carteira simulada se porta durante umas semanas.
 
 ## Como funciona
 
 ```
- Yahoo Finance (ações) ─┐                    ┌─ 📈 Técnica  ─┐
+ TradingView (ações) ───┐                    ┌─ 📈 Técnica  ─┐
  Binance (cripto)  ─────┼─► Pontuação 0–100 ─┤  📰 Notícias  ├─► Decisão + plano
- Manchetes (RSS) ───────┘   ~60 ativos       └─ 🛡️ Risco     ┘   (comprar, manter, vender)
+ Notícias TradingView ──┘   ~90 ativos       └─ 🛡️ Risco     ┘   (comprar, manter, vender)
 ```
 
-1. **Pontuação técnica** (a cada `POLL_SECONDS`, 5 min): lê velas diárias de ~45 ações e das 20 criptos com mais volume na Binance. Calcula médias de 20/50/200 dias, RSI, MACD, ATR, momento, volatilidade e distância ao máximo, e dá uma pontuação de 0 a 100.
+1. **Pontuação técnica** (a cada `POLL_SECONDS`, 5 min):
+   - **Ações**: um só pedido ao screener da TradingView traz, para a tua lista (`STOCKS`) e para as 50 maiores empresas dos EUA (`STOCKS_TOP_N`), o preço, médias de 20/50/200 dias, RSI, MACD, ATR, desempenho (semana a 1 ano), volatilidade, máximo de 52 semanas e o **Resumo técnico da TradingView** (compra forte … venda forte).
+   - **Cripto**: velas diárias das 20 criptos com mais volume na Binance, com os mesmos indicadores calculados pelo bot.
+   - Junta tudo numa pontuação de 0 a 100 (o Resumo técnico da TradingView pesa 20%).
 2. **Análise completa** (a cada `ANALYSIS_MINUTES`, 30 min, de todos os ativos):
    - **Técnica**: tendência, momento, MACD e RSI;
-   - **Notícias**: conta sinais positivos e negativos nas manchetes recentes ("beats", "upgrade", "lawsuit", "downgrade"…);
+   - **Notícias**: manchetes da TradingView de cada ativo; conta sinais positivos e negativos ("beats", "upgrade", "lawsuit", "downgrade"…);
    - **Risco**: volatilidade, stop a 2,5×ATR, alvo com risco/retorno de 2:1 e peso máximo na carteira;
    - **Decisão**: **comprar / reforçar / manter / vender parte / vender / evitar**, com zona de entrada, stop, alvo e *quando vender*. Só dá "comprar" se o preço estiver acima da média de 50 dias.
 3. **Pontuação final** = 50% técnica + 50% decisão (ponderada pela confiança).
@@ -88,13 +91,13 @@ No separador **Carteira → As minhas posições → Adicionar** registas o que 
 
 Quando venderes na corretora, carrega em **Já vendi / remover**.
 
-Ações europeias usam o ticker do Yahoo com sufixo (`EDP.LS`, `GALP.LS`, `ASML.AS`, `SAP.DE`). Os preços são convertidos para USD; na app podes ver tudo em EUR ou USD (⚙️ Definições).
+Ações dos EUA usam só o ticker (`AAPL`, `BRK.B`). Outras bolsas usam `BOLSA:TICKER` como na TradingView (`EURONEXT:EDP`, `EURONEXT:GALP`, `XETR:SAP`, `LSE:SHEL`); os sufixos ao estilo Yahoo (`EDP.LS`, `SAP.DE`) também funcionam e são convertidos. Os preços são convertidos para USD com câmbios da TradingView; na app podes ver tudo em EUR ou USD (⚙️ Definições).
 
 ## A app
 
 - **Início**: valor da carteira simulada e gráfico, **"Vender agora"** (alertas das tuas posições), **"Melhores para comprar"**, estado da análise e mercado (S&P 500, Bitcoin, EUR/USD).
 - **Sinais**: todos os ativos ordenados pela pontuação final, com filtros Ações/Cripto e Comprar/Vender e pesquisa.
-- **Detalhe de um ativo** (toca em qualquer linha): gráfico de 1 ano com stop/alvo/entrada, decisão, plano, *quando vender*, a análise técnica, de notícias e de risco, indicadores e notícias. Botões **Analisar agora** e **Comprei este**.
+- **Detalhe de um ativo** (toca em qualquer linha): gráfico da TradingView (ações) ou gráfico de 1 ano com stop/alvo/entrada (cripto), Resumo técnico da TradingView, decisão, plano, *quando vender*, a análise técnica, de notícias e de risco, indicadores e notícias. Botões **Analisar agora** e **Comprei este**.
 - **Carteira**: as tuas posições e a carteira simulada com as ordens.
 - **Atividade**: mudanças de recomendação, ordens simuladas e alertas.
 
@@ -103,7 +106,7 @@ Ações europeias usam o ticker do Yahoo com sufixo (`EDP.LS`, `GALP.LS`, `ASML.
 ```
 bot/
   config.py       configuração (.env)
-  market.py       dados: Yahoo Finance (ações, câmbios, notícias) e Binance (cripto)
+  market.py       dados: TradingView (ações, câmbios, notícias) e Binance (cripto)
   indicators.py   médias, RSI, MACD, ATR, momento, volatilidade (Python puro)
   screener.py     pontuação 0–100, stop/alvo por ATR
   analysis.py     análise técnica, de notícias e de risco + decisão e "quando vender"
@@ -124,7 +127,8 @@ python -m pytest -q
 
 ## Limitações conhecidas
 
-- Os dados do Yahoo Finance são gratuitos mas não oficiais e podem mudar ou ter limites. A Binance não está disponível em todas as regiões; nesse caso o bot passa a usar o Yahoo para cripto.
+- A TradingView **não tem uma API pública oficial de dados**: o bot usa o mesmo serviço que o "Stock Screener" do site. É gratuito, mas pode mudar sem aviso, e os termos de utilização da TradingView restringem o acesso automático. O bot faz poucos pedidos (um por ciclo para todas as ações, notícias com cache de 2 h); usa-o para fins pessoais. Os dados são os do plano gratuito (com atraso de ~15 min nas bolsas dos EUA). O gráfico na app é o widget oficial e gratuito da TradingView.
+- A Binance não está disponível em todas as regiões; nesse caso o bot passa a usar os indicadores da TradingView também para cripto.
 - Velas diárias: o bot é para investir a dias/semanas, não para day trading.
 - A leitura de notícias é simples (palavras-chave nas manchetes em inglês): não percebe contexto nem ironia, por isso pesa pouco na decisão.
 - A carteira simulada só negoceia ações com a bolsa aberta (cripto a qualquer hora) e assume execução ao último preço com 0,1% de comissão.

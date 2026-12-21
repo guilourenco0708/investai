@@ -23,7 +23,7 @@ class Command(BaseModel):
 
 
 class NewHolding(BaseModel):
-    symbol: str = Field(min_length=1, max_length=20)
+    symbol: str = Field(min_length=1, max_length=24)
     kind: str = Field(pattern="^(stock|crypto)$")
     qty: float = Field(gt=0)
     entry: float = Field(gt=0)

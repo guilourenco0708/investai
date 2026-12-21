@@ -7,7 +7,8 @@ from bot import indicators
 from bot.analysis import analyze_asset
 from bot.config import Config
 from bot.engine import Engine
-from bot.market import parse_rss, parse_yahoo_chart, top_binance_rows
+from bot.market import (TV_COLUMNS, market_open_at, parse_tv_news, parse_tv_row, stock_key, to_history,
+                        top_binance_rows, tv_indicators)
 from bot.portfolio import Holdings, PaperPortfolio, exit_signals, raise_stop
 from bot.screener import final_score, score_asset, stop_and_target
 
@@ -116,16 +117,41 @@ def test_holdings_validation(tmp_path):
 
 
 # ---------------------------------------------------------------- parsers
-def test_parse_yahoo_chart_skips_nulls():
-    data = {"chart": {"result": [{"meta": {"currency": "EUR", "regularMarketPrice": 5.5, "longName": "EDP",
-                                           "currentTradingPeriod": {"regular": {"start": 0, "end": 1}}},
-                                  "timestamp": [1, 2, 3],
-                                  "indicators": {"quote": [{"open": [1, None, 3], "high": [1, 2, 3], "low": [1, 2, 3],
-                                                            "close": [1, 2, 3], "volume": [10, 20, 30]}]}}], "error": None}}
-    h = parse_yahoo_chart(data)
-    assert len(h["candles"]) == 2 and h["price"] == 5.5 and h["currency"] == "EUR" and h["market_open"] is False
-    with pytest.raises(ValueError):
-        parse_yahoo_chart({"chart": {"result": None, "error": {"description": "No data found"}}})
+def tv_row(sym="NASDAQ:AAPL", **over):
+    d = {"name": sym.split(":")[1], "description": "Apple Inc.", "close": 200.0, "change": 1.5, "RSI": 58.0,
+         "MACD.macd": 2.0, "MACD.signal": 1.5, "SMA20": 195.0, "SMA50": 190.0, "SMA200": 170.0, "ATR": 4.0,
+         "Perf.W": 2.0, "Perf.1M": 5.0, "Perf.3M": 12.0, "Perf.6M": 20.0, "Perf.Y": 30.0, "Volatility.M": 1.6,
+         "price_52_week_high": 210.0, "volume": 2e6, "average_volume_10d_calc": 1e6, "Recommend.All": 0.6,
+         "Recommend.MA": 0.8, "Recommend.Other": 0.1, "exchange": sym.split(":")[0], "currency": "USD",
+         "type": "stock", "timezone": "America/New_York", "market_cap_basic": 3e12, **over}
+    return {"s": sym, "d": [d[c] for c in TV_COLUMNS]}
+
+
+def test_tradingview_row_to_indicators():
+    q = parse_tv_row(tv_row())
+    ind = tv_indicators(q)
+    assert ind["price"] == 200 and ind["sma50"] == 190 and ind["macd_hist"] == pytest.approx(0.5)
+    assert ind["ret_3m"] == pytest.approx(0.12) and ind["drawdown"] == pytest.approx(200 / 210 - 1)
+    assert ind["vol_30d"] == pytest.approx(0.01 * math.sqrt(252)) and ind["volume_ratio"] == 2
+    score, reasons = score_asset(ind)
+    assert score > 65 and reasons[0] == "TradingView: Compra forte"
+    # preços em GBX (pence) convertidos para USD pela taxa
+    h = to_history("LSE:SHEL", parse_tv_row(tv_row("LSE:SHEL", currency="GBX", close=3000.0)), 0.0127)
+    assert h["price"] == pytest.approx(38.1) and h["ind"]["sma50"] == pytest.approx(190 * 0.0127)
+    assert parse_tv_row(tv_row(close=None)) is None
+
+
+def test_stock_keys_and_market_hours():
+    assert stock_key("edp.ls") == "EURONEXT:EDP" and stock_key("SAP.DE") == "XETR:SAP"
+    assert stock_key("brk-b") == "BRK.B" and stock_key("NASDAQ:AAPL") == "AAPL"
+    assert stock_key("xetr:sap") == "XETR:SAP"
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    ny = ZoneInfo("America/New_York")
+    wed_open = datetime(2026, 12, 16, 10, 0, tzinfo=ny).timestamp()
+    assert market_open_at("NASDAQ", "America/New_York", wed_open)
+    assert not market_open_at("NASDAQ", "America/New_York", wed_open - 2 * 3600)
+    assert not market_open_at("NASDAQ", "America/New_York", datetime(2026, 12, 19, 12, tzinfo=ny).timestamp())
 
 
 def test_binance_top_filters_stables_and_leveraged():
@@ -135,15 +161,11 @@ def test_binance_top_filters_stables_and_leveraged():
     assert [r["base"] for r in top_binance_rows(rows, 5, ["NVDA"])] == ["BTC", "ETH", "BNB", "SOL"]
 
 
-def test_parse_rss():
-    xml = b"""<?xml version="1.0"?><rss><channel>
-      <item><title>Apple beats estimates</title><link>http://x</link><pubDate>Mon, 21 Dec 2026 10:00:00 GMT</pubDate></item>
-      <item><title></title></item></channel></rss>"""
-    items = parse_rss(xml)
-    assert len(items) == 1 and items[0]["title"].startswith("Apple") and items[0]["t"] > 0
+def test_parse_tv_news():
+    items = parse_tv_news({"items": [{"title": "Apple beats estimates", "published": 1700000000, "source": "Reuters",
+                                      "storyPath": "/news/x/"}, {"title": ""}]})
+    assert len(items) == 1 and items[0]["link"] == "https://www.tradingview.com/news/x/" and items[0]["t"] == 1700000000
 
-
-# ------------------------------------------------------------------ análise
 def ctx(drift=0.003, position=None, news=()):
     ind = indicators.compute(series(drift=drift), None, "stock")
     q, reasons = score_asset(ind)
@@ -195,6 +217,12 @@ class FakeMarket:
 
     def binance_top(self, n, stocks=None):
         return [{"base": "BTC"}, {"base": "ETH"}][:n]
+
+    def top_stocks(self, n):
+        return []
+
+    def stocks(self, keys):
+        return {k: self.history(k) for k in keys if k in self.px}
 
     def history(self, key):
         if key not in self.px:
@@ -290,3 +318,16 @@ def test_engine_skips_stablecoins_and_limits_buys_per_cycle(tmp_path):
     assert len(eng.paper.pos) == 1   # vários candidatos, mas só 1 compra por ciclo
     eng.tick()
     assert len(eng.paper.pos) == 2
+
+
+def test_engine_uses_tradingview_indicators_without_candles(tmp_path):
+    m = FakeMarket()
+    m.stocks = lambda keys: {k: to_history(k, parse_tv_row(tv_row(f"NASDAQ:{k}")), 1.0) for k in keys}
+    eng = Engine(cfg(tmp_path, stocks=["AAPL", "edp.ls"], crypto_top_n=1), market=m)
+    eng.tick()
+    assert {"AAPL", "EURONEXT:EDP", "BTC-USD"} <= set(eng.assets)
+    assert eng.assets["AAPL"]["source"] == "tradingview" and eng.assets["AAPL"]["sym"] == "AAPL"
+    eng.analysis_cycle()
+    d = eng.asset_detail("AAPL")
+    assert d["closes"] == [] and d["tv_label"] == "Compra forte"
+    assert "TradingView" in eng.analyses["AAPL"]["analysts"]["technical"]["summary"]

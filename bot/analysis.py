@@ -12,6 +12,7 @@ from __future__ import annotations
 import time
 
 from .config import Config
+from .market import tv_rating_label
 from .screener import stop_and_target, trend_broken
 
 ACTIONS = ["buy", "add", "hold", "trim", "sell", "avoid"]
@@ -24,6 +25,10 @@ NEG_WORDS = ("miss", "misses", "plunge", "falls", "downgrade", "cuts", "lawsuit"
 
 def _stance(score: float) -> str:
     return "bullish" if score > 20 else "bearish" if score < -20 else "neutral"
+
+
+def _first_upper(t: str) -> str:
+    return t[:1].upper() + t[1:]
 
 
 def _fmt(x: float) -> str:
@@ -39,7 +44,11 @@ def analyze_asset(ctx: dict, cfg: Config) -> dict:
     tech_score = int((q - 50) * 2)
     technical = {"stance": _stance(tech_score), "score": tech_score,
                  "confidence": round(min(1.0, abs(tech_score) / 100 + 0.3), 2),
-                 "summary": f"Pontuação técnica {q:.0f}/100.", "points": ctx.get("reasons", [])[:4]}
+                 "summary": f"Pontuação técnica {q:.0f}/100." + (
+                     f" Resumo técnico da TradingView: {tv_rating_label(ind['tv_rating'])} "
+                     f"(médias móveis: {tv_rating_label(ind.get('tv_ma'))}, osciladores: {tv_rating_label(ind.get('tv_osc'))})."
+                     if ind.get("tv_rating") is not None else ""),
+                 "points": ctx.get("reasons", [])[:4]}
 
     # --- notícias
     news_items = ctx.get("news", [])
@@ -101,7 +110,7 @@ def analyze_asset(ctx: dict, cfg: Config) -> dict:
         "sell_when": (f"Vende tudo se fechar abaixo de {_fmt(stop)} USD. Ao chegar a {_fmt(target)} USD vende metade "
                       f"e sobe o stop para o preço de entrada. Vende também se a tendência partir "
                       f"(abaixo da média de 50 dias com MACD negativo)."),
-        "thesis": why + " " + "; ".join(ctx.get("reasons", [])[:2]).capitalize() + ".",
+        "thesis": why + " " + _first_upper("; ".join(ctx.get("reasons", [])[:2])) + ".",
         "risks": [f"Risco {({'low': 'baixo', 'medium': 'médio', 'high': 'alto'})[level]} (volatilidade {vol * 100:.0f}%)."],
     }
     return {"t": time.time(), "price": px, "analysts": {"technical": technical, "news": news, "risk": risk},

@@ -302,6 +302,30 @@
     }
   }
 
+  // Gráfico oficial (widget gratuito) da TradingView para ações: o bot só lê indicadores, não velas.
+  function tvChart(el, symbol) {
+    el.classList.add("tv");
+    el.innerHTML = "";
+    const box = document.createElement("div");
+    box.className = "tradingview-widget-container";
+    box.style.height = "100%";
+    const inner = document.createElement("div");
+    inner.className = "tradingview-widget-container__widget";
+    inner.style.height = "100%";
+    box.appendChild(inner);
+    const sc = document.createElement("script");
+    sc.src = "https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js";
+    sc.async = true;
+    sc.textContent = JSON.stringify({
+      symbol, interval: "D", range: "12M", theme: "dark", style: "3", locale: "pt", autosize: true,
+      timezone: "Etc/UTC", hide_top_toolbar: true, hide_legend: false, allow_symbol_change: false,
+      save_image: false, backgroundColor: "rgba(0,0,0,0)", gridColor: "rgba(255,255,255,0.04)",
+      studies: ["STD;SMA"], support_host: "https://www.tradingview.com",
+    });
+    box.appendChild(sc);
+    el.appendChild(box);
+  }
+
   function renderAsset(d) {
     const an = d.analysis, m = an && an.manager, A = (an && an.analysts) || {};
     const ind = d.ind || {};
@@ -317,8 +341,10 @@
       <div class="d-head">${ico(d.sym, d.kind)}<div><div class="row-title" id="dTitle" style="font-size:18px">${esc(d.sym)}</div><div class="row-sub">${esc(d.name)}${d.exchange ? " · " + esc(d.exchange) : ""}</div></div></div>
       <div class="d-price">${price(d.price)} <span class="delta ${cls(d.ret_1d)}">${pct(d.ret_1d)}</span></div>
       <div class="chart" id="assetChart"></div>
+      ${d.tv_symbol ? `<div class="tv-row"><a class="tv-link" href="https://www.tradingview.com/symbols/${encodeURIComponent(d.tv_symbol.replace(":", "-"))}/" target="_blank" rel="noopener noreferrer">Abrir na TradingView ↗</a></div>` : ""}
       <div class="d-verdict">${scoreRing(d.final)}
         <div style="flex:1"><div>${act(d.action)}</div>
+          ${d.tv_label ? `<div class="small" style="margin-top:6px">Resumo técnico TradingView: <b class="${d.tv_rating > 0.1 ? "up" : d.tv_rating < -0.1 ? "down" : ""}">${esc(d.tv_label)}</b></div>` : ""}
           <div class="small muted" style="margin-top:6px">${d.confidence != null ? `Confiança ${Math.round(d.confidence * 100)}% · ` : ""}${an ? "analisado " + ago(an.t) : "ainda não analisado"}${d.horizon ? " · " + HORIZON[d.horizon] : ""}</div></div>
       </div>
       <div class="plan">
@@ -334,7 +360,7 @@
         ${agent("Risco", "🛡️", A.risk, A.risk ? `<p class="small muted">Máximo na carteira: ${Math.round(A.risk.max_position_pct * 100)}%</p>` : "")}
       </div>` : ""}
       <div class="d-sec"><h3>Indicadores</h3><div class="ind-grid">
-        ${I("Pontuação técnica", n2(d.quant, 0))}${I("RSI 14", n2(ind.rsi, 0))}${I("MACD hist.", ind.macd_hist == null ? "—" : (ind.macd_hist > 0 ? "▲ " : "▼ ") + Math.abs(ind.macd_hist).toPrecision(2))}
+        ${I("Pontuação técnica", n2(d.quant, 0))}${d.tv_label ? I("TradingView", esc(d.tv_label)) : ""}${I("RSI 14", n2(ind.rsi, 0))}${I("MACD hist.", ind.macd_hist == null ? "—" : (ind.macd_hist > 0 ? "▲ " : "▼ ") + Math.abs(ind.macd_hist).toPrecision(2))}
         ${I("Média 50d", ind.sma50 ? price(ind.sma50) : "—")}${I("Média 200d", ind.sma200 ? price(ind.sma200) : "—")}${I("ATR", ind.atr_pct == null ? "—" : (ind.atr_pct * 100).toFixed(1) + "%")}
         ${I("1 mês", pct(ind.ret_1m))}${I("3 meses", pct(ind.ret_3m))}${I("1 ano", pct(ind.ret_1y))}
         ${I("Volatilidade", ind.vol_30d == null ? "—" : Math.round(ind.vol_30d * 100) + "%")}${I("Do máximo", pct(ind.drawdown))}${I("Volume vs média", ind.volume_ratio == null ? "—" : n2(ind.volume_ratio, 2) + "×")}
@@ -348,6 +374,7 @@
     if (d.stop) lines.push({ v: d.stop * fx(), c: "#ff6b8b", label: "stop" });
     if (d.target) lines.push({ v: d.target * fx(), c: "#3ee6a8", label: "alvo" });
     if (d.position) lines.push({ v: d.position.entry * fx(), c: "#4aa8ff", label: "entrada" });
+    if (d.kind === "stock" && d.tv_symbol && !DEMO) { tvChart($("assetChart"), d.tv_symbol); return; }
     drawLine($("assetChart"), d.closes.map((c) => [c[0], c[1] * fx()]), {
       fmt: (v) => nf({ style: "currency", currency: cur, maximumSignificantDigits: 6 }).format(v), empty: "Sem histórico.", lines,
     });
@@ -551,7 +578,9 @@
           if (!a) throw new Error("sem dados");
           const pos = holdings.find((h) => h.key === a.key);
           return { ...a, ind: { rsi: a.rsi, macd_hist: 0.8, sma50: a.price * 0.95, sma200: a.price * 0.85, atr_pct: 0.03, ret_1m: a.ret_1m, ret_3m: 0.12, ret_1y: 0.34, vol_30d: a.kind === "crypto" ? 0.62 : 0.31, drawdown: -0.06, volume_ratio: 1.3 },
-            closes: a.closes, analysis: analysis(a), position: pos ? { source: "tua", entry: pos.entry } : null,
+            closes: a.closes, analysis: analysis(a),
+            ...(a.kind === "stock" ? { tv_symbol: "NASDAQ:" + a.sym, tv_rating: a.final > 60 ? 0.55 : a.final < 40 ? -0.3 : 0.05, tv_label: a.final > 60 ? "Compra forte" : a.final < 40 ? "Venda" : "Neutro" } : {}),
+            position: pos ? { source: "tua", entry: pos.entry } : null,
             news: [{ title: `${a.sym}: analysts raise targets after strong quarter`, link: "#", t: now - 7200 }, { title: `What's next for ${a.sym} after the recent rally`, link: "#", t: now - 86400 }] };
         }
         if (path === "/api/holdings" && opts.method === "POST") { throw new Error("na demonstração não dá para guardar. Liga o servidor."); }

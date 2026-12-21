@@ -6,6 +6,7 @@ from __future__ import annotations
 import math
 
 from .config import Config
+from .market import tv_rating_label
 
 
 def _pct(x: float | None) -> str:
@@ -90,6 +91,12 @@ def score_asset(ind: dict) -> tuple[float, list[str]]:
     if (ind.get("vol_30d") or 0) > 1.2:
         s -= 5
         reasons.append("volatilidade muito alta")
+
+    # Resumo técnico da TradingView (-1 venda forte … +1 compra forte): pesa 20%
+    tv = ind.get("tv_rating")
+    if tv is not None:
+        s = 0.8 * s + 0.2 * (50 + 50 * max(-1.0, min(1.0, tv)))
+        reasons.insert(0, f"TradingView: {tv_rating_label(tv)}")
     return max(0.0, min(100.0, s)), reasons
 
 
